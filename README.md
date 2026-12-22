@@ -1,0 +1,113 @@
+# GainForge
+
+GainForge is a desktop band-practice recorder. It captures a full rehearsal, keeps the raw take, and cuts the session into song tracks. Quiet gaps, short bursts, and non-musical stretches are skipped. Each kept song can be renamed, trimmed, split, exported, and separated into vocals, bass, guitar, and drums.
+
+The app is a single dark window with session tabs, a live track list, waveform transport, and always-visible input/output meters.
+
+![GainForge session view after a rehearsal has been split into songs](docs/images/tracks.png)
+
+## What it does
+
+A typical session looks like this:
+
+1. Open or create a session tab.
+2. Pick an input device, output device, and buffer size.
+3. Record the rehearsal. The waveform grows live, and finished songs appear in the track list as gaps are detected.
+4. Stop the take. GainForge keeps the full recording, drops short or quiet sections, and writes the songs into the playlist.
+5. Open a song to play it, rename it, trim the edges, or split it further.
+6. Separate a finished track into stems, then mute, solo, and mix those lanes.
+7. Export one track, every track in the session, or the four stem files.
+
+![A detected song opened in the waveform view](docs/images/track.png)
+
+## Features
+
+### Recording and monitoring
+
+- Continuous capture from the selected input device.
+- Live session waveform with a running clock.
+- Pause and resume without closing the take.
+- **Listen while recording** lets you play earlier tracks or the current session while capture continues. Playback is ducked so the live input stays usable.
+- Input and output cards with peak meters. On Windows, the output slider sets the device volume.
+- Buffer size from 64 to 2048 samples, with a latency readout.
+
+### Song detection
+
+When a take stops, GainForge scans the recording and keeps musical stretches that last long enough. Shorter or quieter sections are counted as skipped. Settings control:
+
+- **Minimum song** length
+- **Gap between songs** — a short stop stays inside the same track
+
+Each kept song is analyzed for a key and tempo guess, shown under the track name.
+
+### Tracks, editing, and export
+
+- Session tabs across the top. Closing a tab hides the session; deleting it removes the files.
+- Track list with duration, ready state, and play controls.
+- Waveform scrubbing for the session or the selected song.
+- Edit view for trim handles, zoom, **Split here**, and **Split at gaps**.
+- Import WAV or MP3 as a new track, or add a WAV/MP3 as a recording and let the song finder cut it.
+- Export one track as WAV, every finished track into `sessions/{session name}/`, or separated stems into a folder.
+
+### Stems
+
+Stem separation is local DSP: attacks go to drums, low sustain to bass, centered midrange to vocals, and the rest to guitar. It is a practice tool, and the original recording stays intact. After separation, each lane has its own waveform, mute, solo, and gain.
+
+### Sessions, effects, and shortcuts
+
+- **Recordings** keeps every take, including the parts between songs.
+- **Sessions** lists every project, with rename and delete.
+- **Effects** sets monitor level, playback level, high-pass, and compressor.
+- **Hotkeys** are remappable.
+- **Settings** covers accent color, song detection, and the sessions folder.
+- Auto-save writes project state a couple of seconds after a change.
+
+## Getting started
+
+You need a recent Rust toolchain.
+
+```bash
+cargo run
+```
+
+Release build:
+
+```bash
+cargo build --release
+```
+
+On Windows the binary is `target\release\gainforge.exe`.
+
+The first launch creates demo sessions if no projects exist yet. Record from a real input, or use **Add Track** to import audio.
+
+## Default hotkeys
+
+| Action | Key |
+| --- | --- |
+| Pause or resume | `Space` |
+| Record | `R` |
+| Stop | `.` |
+| Save the session | `Ctrl+S` |
+| Close a menu or dialog | `Esc` |
+
+Change these on the Hotkeys page. Shortcuts are ignored while a text field is focused.
+
+## Where files live
+
+Projects, recordings, stems, and settings are stored in the GainForge data directory:
+
+- Windows: `%APPDATA%\GainForge\GainForge\data`
+- Override with the `GAINFORGE_DATA` environment variable
+
+Each session has a `project.json` plus `recordings` and `stems` folders. **Export all tracks** writes WAV files under `sessions/{session name}/` inside that data directory.
+
+## Stack
+
+- Rust
+- [egui / eframe](https://github.com/emilk/egui) for the interface
+- [cpal](https://github.com/RustAudio/cpal) for audio devices
+- Local analysis for song splits, key, tempo, and stem masks
+
+## License
+
+MIT
