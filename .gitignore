@@ -1,4 +1,7 @@
 /target
+/target-next
 /gainforge-data
 /grooveforge-data
+/dist
+/GainForge-Setup-x64.exe
 **/*.wav

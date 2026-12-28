@@ -194,7 +194,11 @@ impl Studio {
             return;
         }
         self.dialog_open = true;
-        let dialog = crate::dialog::save_wav_dialog(window, file_name);
+        let dialog = crate::dialog::save_audio_dialog(
+            window,
+            file_name,
+            self.app.settings.export_format == crate::model::ExportFormat::Mp3,
+        );
         cx.spawn_in(window, async move |this, cx| {
             let picked = dialog.save_file().await;
             this.update(cx, |studio, cx| {
@@ -323,17 +327,12 @@ pub fn bind_unit(
 
 pub fn bind_edit_press(
     cx: &mut Context<Studio>,
-    id: u64,
+    _id: u64,
 ) -> impl Fn(f32, Option<TrimEdge>, &mut Window, &mut App) + 'static {
     let entity = cx.entity();
-    move |seconds, edge, _, cx| {
+    move |seconds, _edge, _, cx| {
         update_studio(&entity, cx, |studio| {
-            if let Some(edge) = edge {
-                studio.app.trim = Some((id, edge));
-                studio.app.set_track_edge(id, edge, seconds);
-            } else {
-                studio.app.play_edit(id, seconds);
-            }
+            studio.app.begin_edit_gesture(seconds);
         });
     }
 }

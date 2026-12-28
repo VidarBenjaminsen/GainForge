@@ -78,6 +78,32 @@ pub struct Settings {
     pub tabs_ready: bool,
     #[serde(default)]
     pub hotkeys: HotkeyMap,
+    /// WAV or MP3 for track, session, and stem exports.
+    #[serde(default)]
+    pub export_format: ExportFormat,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExportFormat {
+    Wav,
+    #[default]
+    Mp3,
+}
+
+impl ExportFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Wav => "wav",
+            Self::Mp3 => "mp3",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Wav => "WAV",
+            Self::Mp3 => "MP3",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -291,6 +317,7 @@ impl Default for Settings {
             open_tabs: Vec::new(),
             tabs_ready: false,
             hotkeys: HotkeyMap::default(),
+            export_format: ExportFormat::Mp3,
         }
     }
 }
@@ -500,6 +527,17 @@ pub fn fmt_clock(seconds: f32) -> String {
         fmt_hms(seconds)
     } else {
         format!("{}:{:02}", total / 60, total % 60)
+    }
+}
+
+pub fn fmt_clock_precise(seconds: f32) -> String {
+    let seconds = seconds.max(0.0);
+    let mins = (seconds / 60.0) as u32;
+    let rem = seconds - mins as f32 * 60.0;
+    if mins >= 60 {
+        format!("{}:{:02}:{:04.1}", mins / 60, mins % 60, rem)
+    } else {
+        format!("{mins}:{rem:04.1}")
     }
 }
 

@@ -40,9 +40,8 @@ impl GainApp {
                     project.session_playhead = 0.0;
                     project.session = SessionSource::Empty;
                 }
-                self.center = Center::Session;
-                self.fit_wave();
-                self.audition = Audition::Session;
+                self.show_tracks();
+                self.audition = Audition::None;
                 self.engine.stop_play();
                 self.engine.start_record(path);
                 self.rec_state = RecState::Recording;
@@ -84,8 +83,11 @@ impl GainApp {
             }
             Center::Edit(id) => self.play_edit(id, self.edit_playhead),
             Center::Session => {
-                let at = self.project().session_playhead;
-                self.play_session_at(at);
+                if let Some(id) = self.project().tracks.first().map(|track| track.id) {
+                    self.play_track(id, 0.0);
+                } else {
+                    self.toast("This session has no songs yet. Open Recordings to hear the take.");
+                }
             }
         }
     }
@@ -157,10 +159,6 @@ impl GainApp {
         };
         self.engine.play(spec, at);
         self.project_mut().session_playhead = at;
-        if !matches!(self.center, Center::Session) {
-            self.fit_wave();
-        }
-        self.center = Center::Session;
         self.audition = Audition::Session;
     }
 

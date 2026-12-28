@@ -243,7 +243,7 @@ impl Engine {
     }
 
     pub fn set_input(&self, name: String) {
-        *lock(&self.shared.want_input) = name;
+        *lock(&self.shared.want_input) = normalize_input_device(name);
         let _ = self.tx.send(Cmd::Reopen);
     }
 
@@ -556,7 +556,10 @@ fn reopen(host: &cpal::Host, shared: &Arc<Shared>, io: &mut Io) {
 
     if let Some(device) = input.as_ref() {
         *lock(&shared.input_name) = if hear {
-            want_in.clone()
+            match loopback_name(&want_in) {
+                Some(name) => format!("{HEAR_PREFIX}{name}"),
+                None => want_in.clone(),
+            }
         } else {
             device_name(device)
         };
@@ -1271,7 +1274,22 @@ fn device_name(device: &cpal::Device) -> String {
         .unwrap_or_else(|_| "Unknown device".into())
 }
 
-pub const HEAR_PREFIX: &str = "Hear: ";
+pub const HEAR_PREFIX: &str = "Output: ";
+const LEGACY_HEAR_PREFIX: &str = "Hear: ";
+
+/// Saved loopback inputs used to be labeled "Hear:". Keep those names working.
+pub fn normalize_input_device(wanted: String) -> String {
+    match wanted.strip_prefix(LEGACY_HEAR_PREFIX) {
+        Some(name) => format!("{HEAR_PREFIX}{name}"),
+        None => wanted,
+    }
+}
+
+fn loopback_name(wanted: &str) -> Option<&str> {
+    wanted
+        .strip_prefix(HEAR_PREFIX)
+        .or_else(|| wanted.strip_prefix(LEGACY_HEAR_PREFIX))
+}
 
 fn refresh_device_lists(host: &cpal::Host, shared: &Shared) {
     let mut inputs: Vec<String> = host
@@ -1291,7 +1309,7 @@ fn refresh_device_lists(host: &cpal::Host, shared: &Shared) {
 
 /// An output chosen as an input is opened in loopback so the take is what that device plays.
 fn capture_device(host: &cpal::Host, wanted: &str) -> (Option<cpal::Device>, bool) {
-    if let Some(name) = wanted.strip_prefix(HEAR_PREFIX) {
+    if let Some(name) = loopback_name(wanted) {
         let device = host.output_devices().ok().and_then(|devices| {
             devices.into_iter().find(|device| device_name(device) == name)
         });

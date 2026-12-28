@@ -8,8 +8,8 @@ use gpui::{
 use super::icons::{self, icon};
 use super::paint;
 use super::Studio;
-use crate::app::{Audition, Center, RecState};
-use crate::model::fmt_mmss;
+use crate::app::{Audition, Center, Confirm, RecState};
+use crate::model::{fmt_clock_precise, fmt_mmss};
 use crate::theme;
 
 pub fn page(studio: &mut Studio, accent: u32, cx: &mut Context<Studio>) -> impl IntoElement {
@@ -94,17 +94,38 @@ fn track_list(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl In
                 )
                 .child(
                     div()
-                        .id("add-track")
                         .flex()
                         .items_center()
-                        .gap_1()
-                        .cursor_pointer()
-                        .on_click(cx.listener(|studio, _, window, cx| {
-                            studio.prompt_add_track(window, cx);
-                            cx.notify();
-                        }))
-                        .child(icon(icons::PLUS, 16.0, theme::TEXT))
-                        .child(div().text_sm().child("Add Track")),
+                        .gap_3()
+                        .child(
+                            div()
+                                .id("export-tracks")
+                                .w(px(28.0))
+                                .h(px(28.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .on_click(cx.listener(|studio, _, _, cx| {
+                                    studio.app.export_all_tracks();
+                                    cx.notify();
+                                }))
+                                .child(icon(icons::EXPORT, 16.0, theme::TEXT)),
+                        )
+                        .child(
+                            div()
+                                .id("add-track")
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .cursor_pointer()
+                                .on_click(cx.listener(|studio, _, window, cx| {
+                                    studio.prompt_add_track(window, cx);
+                                    cx.notify();
+                                }))
+                                .child(icon(icons::PLUS, 16.0, theme::TEXT))
+                                .child(div().text_sm().child("Add Track")),
+                        ),
                 ),
         )
         .child(
@@ -266,28 +287,6 @@ fn skeleton_tracks(time: f64) -> impl IntoElement {
     }))
 }
 
-fn skeleton_wave(time: f64) -> impl IntoElement {
-    let fill = theme::skeleton(time);
-    let heights = [
-        28.0, 46.0, 70.0, 38.0, 88.0, 54.0, 32.0, 76.0, 44.0, 62.0, 90.0, 36.0, 58.0, 80.0, 40.0,
-        68.0, 50.0, 84.0, 30.0, 72.0, 48.0, 64.0, 86.0, 34.0, 74.0, 42.0, 60.0, 92.0,
-    ];
-    div()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap_1()
-        .children(heights.into_iter().enumerate().map(move |(index, height)| {
-            let wobble = ((time * 3.0 + index as f64 * 0.35).sin() * 10.0) as f32;
-            div()
-                .w(px(7.0))
-                .h(px((height + wobble).max(14.0)))
-                .rounded_sm()
-                .bg(rgb(fill))
-        }))
-}
-
 fn main_panel(studio: &mut Studio, accent: u32, cx: &mut Context<Studio>) -> impl IntoElement {
     let title = match studio.app.center {
         Center::Session => format!("Project: {}", studio.app.project().name),
@@ -319,62 +318,74 @@ fn main_panel(studio: &mut Studio, accent: u32, cx: &mut Context<Studio>) -> imp
                 .items_center()
                 .gap_2()
                 .child(div().text_lg().font_weight(FontWeight::BOLD).child(title))
-                .child(
-                    div()
-                        .id("project-menu")
-                        .cursor_pointer()
-                        .on_click(cx.listener(|studio, event: &gpui::ClickEvent, _, cx| {
-                            let pos = event.position();
-                            studio.app.open_popup(
-                                crate::app::Popup::Project,
-                                (pos.x.as_f32(), pos.y.as_f32()),
-                            );
-                            cx.notify();
-                        }))
-                        .child(icon(icons::CARET_DOWN, 14.0, theme::MUTED)),
-                )
-                .when(!matches!(studio.app.center, Center::Session), |el| {
-                    el.child(
-                        div()
-                            .id("back-session")
-                            .cursor_pointer()
-                            .text_color(rgb(accent))
-                            .on_click(cx.listener(|studio, _, _, cx| {
-                                studio.app.show_session();
-                                cx.notify();
-                            }))
-                            .child("Session"),
-                    )
-                })
                 .child(div().flex_1())
                 .when(
-                    matches!(studio.app.center, Center::Session | Center::Track(_)),
+                    matches!(
+                        studio.app.center,
+                        Center::Track(_) | Center::Stems(_) | Center::Edit(_)
+                    ),
                     |el| {
-                        el.child(button("wave-zoom-out", "−", cx, |studio, cx| {
-                            let duration = studio.app.wave_duration();
-                            let playhead = studio.app.wave_playhead();
-                            studio.app.zoom_wave(duration, 1.45, playhead);
-                            cx.notify();
-                        }))
-                        .child(button("wave-zoom-in", "+", cx, |studio, cx| {
-                            let duration = studio.app.wave_duration();
-                            let playhead = studio.app.wave_playhead();
-                            studio.app.zoom_wave(duration, 0.7, playhead);
-                            cx.notify();
-                        }))
-                        .child(button("wave-fit", "Fit", cx, |studio, cx| {
-                            studio.app.fit_wave();
-                            cx.notify();
-                        }))
+                        let id = match studio.app.center {
+                            Center::Track(id) | Center::Stems(id) | Center::Edit(id) => id,
+                            Center::Session => 0,
+                        };
+                        el.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(header_icon(
+                                    "track-edit",
+                                    icons::SLIDERS,
+                                    theme::TEXT,
+                                    cx,
+                                    move |studio, _, cx| {
+                                        studio.app.show_edit(id);
+                                        cx.notify();
+                                    },
+                                ))
+                                .child(header_icon(
+                                    "track-rename",
+                                    icons::PENCIL,
+                                    theme::TEXT,
+                                    cx,
+                                    move |studio, _, cx| {
+                                        studio.app.begin_rename_track(id);
+                                        cx.notify();
+                                    },
+                                ))
+                                .child(header_icon(
+                                    "track-export",
+                                    icons::EXPORT,
+                                    theme::TEXT,
+                                    cx,
+                                    move |studio, window, cx| {
+                                        studio.prompt_export_track(window, id, cx);
+                                        cx.notify();
+                                    },
+                                ))
+                                .child(header_icon(
+                                    "track-delete",
+                                    icons::TRASH,
+                                    theme::RED,
+                                    cx,
+                                    move |studio, _, cx| {
+                                        studio.app.confirm = Some(Confirm::DeleteTrack(id));
+                                        cx.notify();
+                                    },
+                                )),
+                        )
                     },
                 ),
         )
-        .child(
-            div()
-                .text_sm()
-                .text_color(rgb(theme::MUTED))
-                .child(super::status_line(&studio.app)),
-        )
+        .when(!matches!(studio.app.center, Center::Edit(_)), |el| {
+            el.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(theme::MUTED))
+                    .child(super::status_line(&studio.app)),
+            )
+        })
         .child(div().flex_1().min_h(px(0.0)).child(center_body(studio, accent, cx)))
         .child(transport(studio, cx))
 }
@@ -383,14 +394,29 @@ fn center_body(studio: &mut Studio, accent: u32, cx: &mut Context<Studio>) -> gp
     match studio.app.center {
         Center::Stems(id) => stems(studio, id, accent, cx).into_any_element(),
         Center::Edit(id) => edit(studio, id, accent, cx).into_any_element(),
-        _ => wave(studio, accent, cx).into_any_element(),
+        Center::Track(_) => wave(studio, accent, cx).into_any_element(),
+        Center::Session => empty_tracks(studio).into_any_element(),
     }
 }
 
+fn empty_tracks(studio: &Studio) -> impl IntoElement {
+    let recording = matches!(studio.app.rec_state, RecState::Recording | RecState::Paused);
+    let message = if studio.app.adding_here() {
+        "Adding recording…"
+    } else if recording {
+        "Recording… songs appear in the track list as they are found."
+    } else {
+        "No songs yet. Record a take, or open Recordings to hear a full session."
+    };
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(div().text_color(rgb(theme::MUTED)).child(message))
+}
+
 fn wave(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> gpui::AnyElement {
-    if studio.app.adding_here() && matches!(studio.app.center, Center::Session) {
-        return skeleton_wave(studio.app.time).into_any_element();
-    }
     let (peaks, duration, playhead) = match studio.app.center {
         Center::Track(id) | Center::Stems(id) => studio
             .app
@@ -398,11 +424,7 @@ fn wave(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> gpui::AnyElem
             .track(id)
             .map(|track| (track.peaks.clone(), track.duration.max(0.1), track.playhead))
             .unwrap_or_else(|| (Vec::new(), 1.0, 0.0)),
-        _ => (
-            studio.app.project().session_peaks.clone(),
-            studio.app.project().session_seconds.max(0.1),
-            studio.app.project().session_playhead,
-        ),
+        _ => (Vec::new(), 1.0, 0.0),
     };
     let (view_start, view_span) = studio.app.wave_window(duration);
     let entity = cx.entity();
@@ -597,6 +619,7 @@ fn edit(studio: &mut Studio, id: u64, accent: u32, cx: &mut Context<Studio>) -> 
     };
     let (view_start, view_span) = edit_window(studio.app.edit_view, duration);
     let playhead = studio.app.edit_playhead;
+    let entity = cx.entity();
     div()
         .size_full()
         .flex()
@@ -605,42 +628,15 @@ fn edit(studio: &mut Studio, id: u64, accent: u32, cx: &mut Context<Studio>) -> 
         .child(
             div()
                 .flex()
+                .flex_wrap()
+                .items_center()
                 .gap_2()
-                .child(button("edit-zoom-out", "−", cx, move |studio, cx| {
-                    zoom_edit(studio, duration, 1.45);
-                    cx.notify();
-                }))
-                .child(button("edit-zoom-in", "+", cx, move |studio, cx| {
-                    zoom_edit(studio, duration, 0.7);
-                    cx.notify();
-                }))
-                .child(button("edit-track", "Track", cx, move |studio, cx| {
-                    let pad = ((end - start) * 0.12).max(0.4);
-                    let view_start = (start - pad).max(0.0);
-                    let view_end = (end + pad).min(duration);
-                    studio.app.edit_view = (view_start, (view_end - view_start).max(0.4));
-                    cx.notify();
-                }))
-                .child(button("edit-all", "All", cx, move |studio, cx| {
-                    studio.app.edit_view = (0.0, 0.0);
-                    cx.notify();
-                }))
-                .child(button("edit-gaps", "Split at gaps", cx, move |studio, cx| {
-                    studio.app.split_track_on_gaps(id);
-                    cx.notify();
-                }))
-                .child(button("edit-here", "Split here", cx, move |studio, cx| {
-                    studio.app.split_track_at(id, studio.app.edit_playhead);
-                    cx.notify();
-                }))
-                .child(button("edit-done", "Done", cx, move |studio, cx| {
-                    studio.app.selected = Some(id);
-                    studio.app.center = Center::Track(id);
-                    studio.app.trim = None;
-                    cx.notify();
-                })),
+                .child(time_chip("Playhead", playhead, accent))
+                .child(time_chip("Start", start, accent))
+                .child(time_chip("End", end, accent))
+                .child(time_chip("Kept", (end - start).max(0.0), theme::MUTED)),
         )
-        .child(div().flex_1().child(paint::edit_waveform(
+        .child(div().flex_1().min_h(px(0.0)).child(paint::edit_waveform(
             peaks,
             playhead,
             duration,
@@ -649,30 +645,67 @@ fn edit(studio: &mut Studio, id: u64, accent: u32, cx: &mut Context<Studio>) -> 
             view_start,
             view_span,
             accent,
-            {
-                let entity_press = super::bind_edit_press(cx, id);
-                entity_press
-            },
+            super::bind_edit_press(cx, id),
             super::bind(cx, move |studio, seconds| {
-                if let Some((trim_id, edge)) = studio.app.trim {
-                    if trim_id == id {
-                        studio.app.set_track_edge(id, edge, seconds);
-                        return;
-                    }
-                }
-                studio.app.seek_edit(id, seconds);
+                studio.app.drag_edit_gesture(id, seconds);
             }),
             super::bind_unit(cx, move |studio| {
-                if studio.app.trim.is_some() {
-                    studio.app.trim = None;
-                    studio.app.refit_playback(id);
-                }
+                studio.app.end_edit_gesture(id);
             }),
+            move |anchor, zoom, pan, _, cx| {
+                entity.update(cx, |studio, cx| {
+                    if pan.abs() > 0.001 {
+                        let span = edit_window(studio.app.edit_view, duration).1;
+                        pan_edit(studio, duration, pan * span * 0.12);
+                    } else if zoom.abs() > 0.001 {
+                        let factor = if zoom > 0.0 {
+                            0.82f32.powf(zoom)
+                        } else {
+                            1.22f32.powf(-zoom)
+                        };
+                        zoom_edit_at(studio, duration, factor, anchor);
+                    }
+                    cx.notify();
+                });
+            },
+            super::bind(cx, |studio, x| studio.app.begin_edit_pan(x)),
+            {
+                let entity = cx.entity();
+                move |x, width, _, cx| {
+                    entity.update(cx, |studio, cx| {
+                        studio.app.drag_edit_pan(x, width, duration);
+                        cx.notify();
+                    });
+                }
+            },
+            super::bind_unit(cx, |studio| studio.app.end_edit_pan()),
         )))
         .into_any_element()
 }
 
+fn time_chip(label: &'static str, seconds: f32, color: u32) -> impl IntoElement {
+    div()
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .bg(rgb(theme::PANEL_HI))
+        .border_1()
+        .border_color(rgb(theme::STROKE))
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(div().text_xs().text_color(rgb(theme::MUTED)).child(label))
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(color))
+                .child(fmt_clock_precise(seconds)),
+        )
+}
+
 fn transport(studio: &Studio, cx: &mut Context<Studio>) -> impl IntoElement {
+    let editing = matches!(studio.app.center, Center::Edit(_));
     let recording = matches!(
         studio.app.rec_state,
         RecState::Recording | RecState::Paused
@@ -684,24 +717,27 @@ fn transport(studio: &Studio, cx: &mut Context<Studio>) -> impl IntoElement {
         0.0
     };
     let listen_on = studio.app.settings.listen_while_recording;
+    let accent = crate::theme::accent_u32(studio.app.settings.accent);
     div()
         .h(px(78.0))
         .flex()
         .items_center()
         .justify_center()
         .gap_4()
-        .child(
-            div()
-                .id("record")
-                .w(px(64.0))
-                .h(px(64.0))
-                .cursor_pointer()
-                .on_click(cx.listener(|studio, _, _, cx| {
-                    studio.app.toggle_record();
-                    cx.notify();
-                }))
-                .child(paint::transport_record(recording, pulse)),
-        )
+        .when(!editing, |el| {
+            el.child(
+                div()
+                    .id("record")
+                    .w(px(64.0))
+                    .h(px(64.0))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|studio, _, _, cx| {
+                        studio.app.toggle_record();
+                        cx.notify();
+                    }))
+                    .child(paint::transport_record(recording, pulse)),
+            )
+        })
         .child(
             div()
                 .id("play")
@@ -714,45 +750,73 @@ fn transport(studio: &Studio, cx: &mut Context<Studio>) -> impl IntoElement {
                 }))
                 .child(paint::transport_play(!playing)),
         )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(theme::MUTED))
-                        .child("Listen while recording"),
-                )
-                .child(paint::toggle(
-                    listen_on,
-                    theme::GREEN,
-                    super::bind_unit(cx, |studio| {
-                        studio.app.settings.listen_while_recording =
-                            !studio.app.settings.listen_while_recording;
-                        studio.app.dirty = true;
-                    }),
-                )),
-        )
+        .when(editing, |el| {
+            el.child(
+                div()
+                    .id("edit-save")
+                    .w(px(54.0))
+                    .h(px(54.0))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(rgb(theme::STROKE))
+                    .bg(rgb(theme::PANEL_HI))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .on_click(cx.listener(|studio, _, _, cx| {
+                        if let Center::Edit(id) = studio.app.center {
+                            studio.app.finish_edit(id);
+                        }
+                        cx.notify();
+                    }))
+                    .child(icon(icons::FLOPPY_DISK, 26.0, accent)),
+            )
+        })
+        .when(!editing, |el| {
+            el.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(theme::MUTED))
+                            .child("Listen while recording"),
+                    )
+                    .child(paint::toggle(
+                        listen_on,
+                        theme::GREEN,
+                        super::bind_unit(cx, |studio| {
+                            studio.app.settings.listen_while_recording =
+                                !studio.app.settings.listen_while_recording;
+                            studio.app.dirty = true;
+                        }),
+                    )),
+            )
+        })
 }
 
-fn button(
+fn header_icon(
     id: &'static str,
-    label: &'static str,
+    glyph: &'static str,
+    color: u32,
     cx: &mut Context<Studio>,
-    on_click: impl Fn(&mut Studio, &mut Context<Studio>) + 'static,
+    on_click: impl Fn(&mut Studio, &mut gpui::Window, &mut Context<Studio>) + 'static,
 ) -> impl IntoElement {
     div()
         .id(id)
-        .px_3()
-        .py_2()
+        .w(px(36.0))
+        .h(px(36.0))
         .rounded_md()
-        .border_1()
-        .border_color(rgb(theme::STROKE))
+        .flex()
+        .items_center()
+        .justify_center()
         .cursor_pointer()
-        .on_click(cx.listener(move |studio, _, _, cx| on_click(studio, cx)))
-        .child(label)
+        .hover(|style| style.bg(rgb(theme::HOVER)))
+        .on_click(cx.listener(move |studio, _, window, cx| on_click(studio, window, cx)))
+        .child(icon(glyph, 18.0, color))
 }
 
 fn edit_window(view: (f32, f32), duration: f32) -> (f32, f32) {
@@ -763,9 +827,9 @@ fn edit_window(view: (f32, f32), duration: f32) -> (f32, f32) {
     }
 }
 
-fn zoom_edit(studio: &mut Studio, duration: f32, factor: f32) {
+fn zoom_edit_at(studio: &mut Studio, duration: f32, factor: f32, anchor: f32) {
     let (start, span) = edit_window(studio.app.edit_view, duration);
-    let anchor = studio.app.edit_playhead.clamp(start, start + span);
+    let anchor = anchor.clamp(start, start + span);
     let next = (span * factor).clamp(0.4, duration.max(0.4));
     let next_start = (anchor - (anchor - start) * (next / span.max(0.001))).clamp(0.0, (duration - next).max(0.0));
     studio.app.edit_view = if (next - duration).abs() < 0.05 {
@@ -773,4 +837,13 @@ fn zoom_edit(studio: &mut Studio, duration: f32, factor: f32) {
     } else {
         (next_start, next)
     };
+}
+
+fn pan_edit(studio: &mut Studio, duration: f32, delta: f32) {
+    let (start, span) = edit_window(studio.app.edit_view, duration);
+    if span >= duration - 0.05 {
+        return;
+    }
+    let next = (start + delta).clamp(0.0, (duration - span).max(0.0));
+    studio.app.edit_view = (next, span);
 }

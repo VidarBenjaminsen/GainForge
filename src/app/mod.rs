@@ -105,6 +105,9 @@ pub struct GainApp {
     add_rx: Receiver<AddMsg>,
     clip_scan: Option<ClipScan>,
     pub trim: Option<(u64, TrimEdge)>,
+    pub edit_press: Option<f32>,
+    pub edit_dragged: bool,
+    pub edit_pan_x: Option<f32>,
     pub edit_playhead: f32,
     /// Visible slice of the edit waveform, in seconds: origin and width. Width 0 shows the whole recording.
     pub edit_view: (f32, f32),
@@ -132,6 +135,7 @@ impl GainApp {
             .unwrap_or(0);
         let engine = Engine::start();
         engine.set_buffer(settings.buffer_size);
+        settings.input_device = crate::audio::normalize_input_device(settings.input_device);
         if !settings.input_device.is_empty() {
             engine.set_input(settings.input_device.clone());
         }
@@ -157,7 +161,7 @@ impl GainApp {
             nav: Nav::Tracks,
             settings_tab: SettingsTab::General,
             selected,
-            center: Center::Session,
+            center: selected.map(Center::Track).unwrap_or(Center::Session),
             audition: Audition::None,
             popup: None,
             popup_just_opened: false,
@@ -192,6 +196,9 @@ impl GainApp {
             add_rx,
             clip_scan: None,
             trim: None,
+            edit_press: None,
+            edit_dragged: false,
+            edit_pan_x: None,
             edit_playhead: 0.0,
             edit_view: (0.0, 0.0),
             wave_view: (0.0, 0.0),
@@ -435,6 +442,23 @@ impl GainApp {
     }
 
     fn follow_wave(&mut self) {
+        if let Center::Edit(id) = self.center {
+            if self.edit_view.1 <= 0.05 {
+                return;
+            }
+            let Some((_, duration, _, _)) = self.edit_span(id) else {
+                return;
+            };
+            let playhead = self.edit_playhead;
+            let span = self.edit_view.1.clamp(0.4, duration.max(0.4));
+            let start = self.edit_view.0.clamp(0.0, (duration - span).max(0.0));
+            if playhead >= start && playhead <= start + span {
+                return;
+            }
+            let next = (playhead - span * 0.12).clamp(0.0, (duration - span).max(0.0));
+            self.edit_view = (next, span);
+            return;
+        }
         if self.wave_view.1 <= 0.05 {
             return;
         }
@@ -649,7 +673,8 @@ impl GainApp {
             playhead: 0.0,
         });
         if focus && index == self.active {
-            self.center = Center::Session;
+            self.selected = self.project().tracks.first().map(|track| track.id);
+            self.show_tracks();
             self.nav = Nav::Tracks;
         }
         self.dirty = true;
@@ -769,6 +794,9 @@ impl GainApp {
                     recording_id: Some(token),
                 });
             }
+        }
+        if matches!(self.center, Center::Session) {
+            self.show_tracks();
         }
     }
 
@@ -918,7 +946,7 @@ pub(super) fn follow(shown: &mut f32, target: f32) {
     }
 }
 
-pub(super) fn track_bounds(track: &Track) -> Option<(f32, f32)> {
+pub(crate) fn track_bounds(track: &Track) -> Option<(f32, f32)> {
     let (start, end, rate) = match &track.source {
         TrackSource::Clip {
             start_frame,
@@ -1003,7 +1031,7 @@ pub(super) fn export_track_audio(track: &Track, dest: &std::path::Path) -> Resul
     match &track.source {
         TrackSource::Demo { seed, kind } => {
             let samples = demo::render(*kind, *seed, 0.0, track.duration.min(240.0), 48_000);
-            wavio::write_stereo_file(dest, &samples, 48_000)
+            write_export_audio(dest, &samples, 48_000)
         }
         TrackSource::Clip {
             path,
@@ -1013,9 +1041,27 @@ pub(super) fn export_track_audio(track: &Track, dest: &std::path::Path) -> Resul
         } => {
             let (samples, rate) =
                 wavio::read_stereo(path, *start_frame, end_frame.saturating_sub(*start_frame))?;
-            wavio::write_stereo_file(dest, &samples, rate.max(*sample_rate))
+            write_export_audio(dest, &samples, rate.max(*sample_rate))
         }
         TrackSource::Live { .. } => Err("Stop the recording before exporting this segment.".into()),
+    }
+}
+
+pub(super) fn export_wav_as_mp3(src: &std::path::Path, dest: &std::path::Path) -> Result<(), String> {
+    let info = wavio::scan(src, 1024)?;
+    let (samples, rate) = wavio::read_stereo(src, 0, info.frames)?;
+    crate::mp3::write_stereo_file(dest, &samples, rate)
+}
+
+fn write_export_audio(dest: &std::path::Path, samples: &[f32], rate: u32) -> Result<(), String> {
+    let mp3 = dest
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mp3"));
+    if mp3 {
+        crate::mp3::write_stereo_file(dest, samples, rate)
+    } else {
+        wavio::write_stereo_file(dest, samples, rate)
     }
 }
 

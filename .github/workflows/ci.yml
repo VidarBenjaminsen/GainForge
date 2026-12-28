@@ -46,3 +46,20 @@ jobs:
 
       - name: Test
         run: cargo test --release --locked
+
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\installer\build.ps1
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: GainForge-Setup-x64
+          path: GainForge-Setup-x64.exe
+          if-no-files-found: error

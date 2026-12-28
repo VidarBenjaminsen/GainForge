@@ -20,6 +20,8 @@ pub const TRASH: &str = "\u{E4A6}";
 pub const PLAY: &str = "\u{E3D0}";
 pub const PAUSE: &str = "\u{E39E}";
 pub const FOLDER_OPEN: &str = "\u{E256}";
+pub const FLOPPY_DISK: &str = "\u{E248}";
+pub const EXPORT: &str = "\u{EAF0}";
 
 pub fn icon(glyph: &'static str, size: f32, color: u32) -> impl IntoElement {
     div()

@@ -19,8 +19,16 @@ impl GainApp {
         self.fit_wave();
     }
 
-    pub fn show_session(&mut self) {
-        self.center = Center::Session;
+    pub fn show_tracks(&mut self) {
+        let id = self
+            .selected
+            .filter(|id| self.project().track(*id).is_some())
+            .or_else(|| self.project().tracks.first().map(|track| track.id));
+        self.selected = id;
+        self.center = match id {
+            Some(id) => Center::Track(id),
+            None => Center::Session,
+        };
         self.fit_wave();
     }
 
@@ -47,6 +55,98 @@ impl GainApp {
         self.edit_playhead = start;
         self.edit_view = (0.0, 0.0);
         self.trim = None;
+        self.edit_press = None;
+        self.edit_dragged = false;
+        self.edit_pan_x = None;
+    }
+
+    pub fn finish_edit(&mut self, id: u64) {
+        self.trim = None;
+        self.edit_press = None;
+        self.edit_dragged = false;
+        self.edit_pan_x = None;
+        self.selected = Some(id);
+        self.center = Center::Track(id);
+        self.persist();
+    }
+
+    pub fn begin_edit_gesture(&mut self, seconds: f32) {
+        self.edit_press = Some(seconds);
+        self.edit_dragged = false;
+        self.trim = None;
+    }
+
+    pub fn drag_edit_gesture(&mut self, id: u64, seconds: f32) {
+        let Some(pressed) = self.edit_press else {
+            return;
+        };
+        if !self.edit_dragged {
+            let Some((start, end)) = self
+                .project()
+                .tracks
+                .iter()
+                .find(|track| track.id == id)
+                .and_then(track_bounds)
+            else {
+                return;
+            };
+            let edge = if (pressed - start).abs() <= (pressed - end).abs() {
+                TrimEdge::Start
+            } else {
+                TrimEdge::End
+            };
+            self.trim = Some((id, edge));
+            self.edit_dragged = true;
+        }
+        if let Some((trim_id, edge)) = self.trim {
+            if trim_id == id {
+                self.set_track_edge(id, edge, seconds);
+            }
+        }
+    }
+
+    pub fn end_edit_gesture(&mut self, id: u64) {
+        if self.edit_dragged {
+            if self.trim.is_some() {
+                self.trim = None;
+                self.refit_playback(id);
+            }
+        } else if let Some(seconds) = self.edit_press {
+            self.seek_edit(id, seconds);
+        }
+        self.edit_press = None;
+        self.edit_dragged = false;
+    }
+
+    pub fn begin_edit_pan(&mut self, x: f32) {
+        self.edit_pan_x = Some(x);
+    }
+
+    pub fn drag_edit_pan(&mut self, x: f32, width: f32, duration: f32) {
+        let Some(last) = self.edit_pan_x else {
+            return;
+        };
+        self.edit_pan_x = Some(x);
+        let width = width.max(1.0);
+        let duration = duration.max(0.1);
+        let (start, span) = if self.edit_view.1 <= 0.05 {
+            (0.0, duration)
+        } else {
+            (
+                self.edit_view.0.clamp(0.0, duration),
+                self.edit_view.1.clamp(0.4, duration.max(0.4)),
+            )
+        };
+        if span >= duration - 0.05 {
+            return;
+        }
+        let delta = -(x - last) / width * span;
+        let next = (start + delta).clamp(0.0, (duration - span).max(0.0));
+        self.edit_view = (next, span);
+    }
+
+    pub fn end_edit_pan(&mut self) {
+        self.edit_pan_x = None;
     }
 
     pub fn play_edit(&mut self, id: u64, at: f32) {

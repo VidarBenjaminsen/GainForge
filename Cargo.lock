@@ -1685,6 +1685,7 @@ dependencies = [
  "rustfft",
  "serde",
  "serde_json",
+ "shine-rs",
  "windows 0.62.2",
  "winresource",
 ]
@@ -4769,6 +4770,18 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "digest",
+]
+
+[[package]]
+name = "shine-rs"
+version = "0.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bb48b27da337e3ff1210f568c9e2b5a7c274a66fdfa724eff02c8bbc633d5337"
+dependencies = [
+ "hound",
+ "lazy_static",
+ "log",
+ "thiserror 1.0.69",
 ]
 
 [[package]]

@@ -10,7 +10,7 @@ use super::icons::{self, icon};
 use super::paint;
 use super::Studio;
 use crate::app::{Audition, Confirm, Popup, SettingsTab};
-use crate::model::{fmt_mmss, HotkeyAction, Nav};
+use crate::model::{fmt_mmss, ExportFormat, HotkeyAction, Nav};
 use crate::theme;
 
 pub fn page(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl IntoElement {
@@ -54,7 +54,7 @@ fn recordings(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl In
                             div()
                                 .text_sm()
                                 .text_color(rgb(theme::MUTED))
-                                .child("Every take is kept, including the parts between songs."),
+                                .child("Every take is kept, including the parts between songs. The plus icon makes a track from a take."),
                         ),
                 )
                 .when(studio.app.tab_open(), |el| {
@@ -181,6 +181,19 @@ fn recordings(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl In
                                         let id = rec.id;
                                         move |studio, cx| {
                                             studio.app.toggle_recording_playback(id);
+                                            cx.notify();
+                                        }
+                                    },
+                                ))
+                                .child(icon_button(
+                                    SharedString::from(format!("rec-track-{}", rec.id)),
+                                    icons::PLUS,
+                                    theme::TEXT,
+                                    cx,
+                                    {
+                                        let id = rec.id;
+                                        move |studio, cx| {
+                                            studio.app.create_track_from_recording(id);
                                             cx.notify();
                                         }
                                     },
@@ -328,6 +341,22 @@ fn sessions(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl Into
                     div()
                         .flex()
                         .gap_2()
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("sess-export-{index}")))
+                                .w(px(36.0))
+                                .h(px(36.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |studio, _, _, cx| {
+                                    cx.stop_propagation();
+                                    studio.app.export_project_tracks(index);
+                                    cx.notify();
+                                }))
+                                .child(icon(icons::EXPORT, 16.0, theme::MUTED)),
+                        )
                         .child(
                             div()
                                 .id(SharedString::from(format!("sess-rename-{index}")))
@@ -545,9 +574,43 @@ fn general_settings(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> i
         .child(
             div()
                 .mt_3()
-                .text_sm()
-                .text_color(rgb(theme::MUTED))
-                .child(studio.app.data_dir.display().to_string()),
+                .child("Export format")
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(theme::DIM))
+                        .child("Tracks, sessions, and stems are written in this format."),
+                )
+                .child(
+                    div()
+                        .mt_2()
+                        .flex()
+                        .gap_2()
+                        .child(export_format_choice(
+                            ExportFormat::Mp3,
+                            studio.app.settings.export_format,
+                            accent,
+                            cx,
+                        ))
+                        .child(export_format_choice(
+                            ExportFormat::Wav,
+                            studio.app.settings.export_format,
+                            accent,
+                            cx,
+                        )),
+                ),
+        )
+        .child(
+            div()
+                .mt_3()
+                .child("Where do you want to save data")
+                .child(
+                    div()
+                        .mt_1()
+                        .text_sm()
+                        .text_color(rgb(theme::MUTED))
+                        .child(studio.app.data_dir.display().to_string()),
+                ),
         )
         .child(
             div()
@@ -626,6 +689,33 @@ fn hotkeys(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl IntoE
                 }))
                 .child("Reset hotkeys"),
         )
+}
+
+fn export_format_choice(
+    format: ExportFormat,
+    current: ExportFormat,
+    accent: u32,
+    cx: &mut Context<Studio>,
+) -> impl IntoElement {
+    let active = format == current;
+    div()
+        .id(format.label())
+        .px_3()
+        .py_1()
+        .rounded_md()
+        .cursor_pointer()
+        .when(active, |el| el.bg(rgb(accent)).text_color(rgb(theme::TEXT)))
+        .when(!active, |el| {
+            el.bg(rgb(theme::ROW))
+                .text_color(rgb(theme::MUTED))
+                .hover(|style| style.bg(rgb(theme::HOVER)))
+        })
+        .on_click(cx.listener(move |studio, _, _, cx| {
+            studio.app.settings.export_format = format;
+            studio.app.dirty = true;
+            cx.notify();
+        }))
+        .child(format.label())
 }
 
 fn slider_row(
@@ -750,13 +840,7 @@ fn popup_layer(
             "1024 samples".into(),
             "2048 samples".into(),
         ],
-        Popup::Project => vec![
-            "Show session".into(),
-            "Rename project".into(),
-            "Open folder".into(),
-            "Export all tracks".into(),
-        ],
-        Popup::Track(_) => vec!["Edit".into(), "Rename".into(), "Export WAV".into(), "Delete".into()],
+        Popup::Track(_) => vec!["Edit".into(), "Rename".into(), "Export".into(), "Delete".into()],
     };
     let track_icons = [
         (icons::SLIDERS, theme::TEXT),
@@ -911,12 +995,6 @@ fn apply_popup(
             let size = [64, 128, 256, 512, 1024, 2048][index.min(5)];
             studio.app.set_buffer(size);
         }
-        Popup::Project => match index {
-            0 => studio.app.show_session(),
-            1 => studio.app.begin_rename_project(studio.app.active),
-            2 => studio.app.reveal(&studio.app.data_dir),
-            _ => studio.app.export_all_tracks(),
-        },
         Popup::Track(id) => match index {
             0 => studio.app.show_edit(id),
             1 => studio.app.begin_rename_track(id),

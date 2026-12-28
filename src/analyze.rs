@@ -374,8 +374,8 @@ fn split_region(peaks: &[f32], start: usize, end: usize, hop: usize, rate: u32, 
 }
 
 /// Drop pieces that are not a rehearsal song: a quiet patch, talking, or a
-/// short jam that only shows a part. When the take already has full-length
-/// songs, a much shorter burst is treated as one of those leftovers.
+/// short jam that only shows a part. Song length is judged on its own, so a
+/// two-minute song stays even when the rest of the take is longer.
 fn reject_non_songs(
     split: &mut Split,
     peaks: &[f32],
@@ -392,29 +392,15 @@ fn reject_non_songs(
         .iter()
         .map(|(start, end)| (end - start) as f32)
         .collect();
-    let mut long: Vec<f32> = durations.iter().copied().filter(|dur| *dur >= 90.0).collect();
-    let typical = if long.len() >= 2 {
-        median_f32(&mut long)
-    } else {
-        0.0
-    };
-    // A rehearsal song is usually a couple of minutes. Once the take has a
-    // set of those, a piece well under that length is a jam or a false cut.
-    let jam_cut = if typical >= 110.0 {
-        (typical * 0.72).clamp(80.0, 132.0)
-    } else {
-        0.0
-    };
+    // A burst under a minute is a count-in, a stop, or a quick demo of a part.
+    // A real song can still be shorter than the other songs in the same take.
+    let floor = min_song.max(60.0);
 
     let mut kept = Vec::new();
     let mut dropped = 0usize;
     for (index, (start, end)) in split.songs.iter().copied().enumerate() {
         let dur = durations[index];
-        if dur + 0.05 < min_song {
-            dropped += 1;
-            continue;
-        }
-        if jam_cut > 0.0 && dur < jam_cut {
+        if dur + 0.05 < floor {
             dropped += 1;
             continue;
         }
@@ -571,14 +557,6 @@ fn pulse_strength(mono: &[f32], sample_rate: u32) -> f32 {
         }
     }
     best
-}
-
-fn median_f32(values: &mut [f32]) -> f32 {
-    if values.is_empty() {
-        return 0.0;
-    }
-    values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    values[values.len() / 2]
 }
 
 /// Move the edges in from quiet lead-in and tail until the bins are part of the song.
@@ -1240,18 +1218,18 @@ mod tests {
 
     #[test]
     fn splits_two_songs_and_drops_a_short_blip() {
-        let mut peaks = vec![0.0f32; 52];
-        for i in 2..16 {
+        let mut peaks = vec![0.0f32; 180];
+        for i in 2..78 {
             peaks[i] = 0.8;
         }
-        for i in 23..39 {
+        for i in 90..166 {
             peaks[i] = 0.75;
         }
-        peaks[48] = 0.9;
+        peaks[174] = 0.9;
         let split = find_segments(&peaks, 1000, 1000, 8.0, 2.0);
         assert_eq!(split.songs.len(), 2, "{split:?}");
         assert!(split.skipped >= 1);
-        assert!((split.songs[0].1 - split.songs[0].0 - 14.0).abs() < 0.01);
+        assert!((split.songs[0].1 - split.songs[0].0 - 76.0).abs() < 0.01);
     }
 
     #[test]
@@ -1278,20 +1256,20 @@ mod tests {
 
     #[test]
     fn splits_only_after_a_real_stop() {
-        let mut peaks = vec![0.04f32; 700];
-        for i in 20..220 {
+        let mut peaks = vec![0.04f32; 1700];
+        for i in 20..820 {
             peaks[i] = 0.82;
         }
-        for i in 220..300 {
+        for i in 820..900 {
             peaks[i] = 0.0;
         }
-        for i in 300..520 {
+        for i in 900..1620 {
             peaks[i] = 0.78;
         }
         let split = find_segments(&peaks, 100, 1000, 8.0, 5.0);
         assert_eq!(split.songs.len(), 2, "{split:?}");
-        assert!(split.songs[0].1 < 23.0, "first end {}", split.songs[0].1);
-        assert!(split.songs[1].0 > 28.0, "second start {}", split.songs[1].0);
+        assert!(split.songs[0].1 < 83.0, "first end {}", split.songs[0].1);
+        assert!(split.songs[1].0 > 88.0, "second start {}", split.songs[1].0);
     }
 
     #[test]
@@ -1356,6 +1334,24 @@ mod tests {
         let split = find_segments(&peaks, hop, rate, 8.0, 5.0);
         assert_eq!(split.songs.len(), 2, "{split:?}");
         assert!(split.skipped >= 1, "{split:?}");
+    }
+
+    #[test]
+    fn keeps_a_two_minute_song_beside_longer_songs() {
+        let hop = 100usize;
+        let rate = 1000u32;
+        let mut peaks = vec![0.02f32; 6200];
+        for i in 20..1820 {
+            peaks[i] = 0.62;
+        }
+        for i in 2000..3800 {
+            peaks[i] = 0.60;
+        }
+        for i in 4000..5100 {
+            peaks[i] = 0.58;
+        }
+        let split = find_segments(&peaks, hop, rate, 8.0, 5.0);
+        assert_eq!(split.songs.len(), 3, "{split:?}");
     }
 
     #[test]

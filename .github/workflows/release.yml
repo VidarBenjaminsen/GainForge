@@ -113,6 +113,16 @@ jobs:
           Copy-Item LICENSE dist\LICENSE
           Compress-Archive -Path dist\* -DestinationPath "${{ matrix.archive }}"
 
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\installer\build.ps1 -Version "${{ needs.prepare.outputs.version }}"
+
       - name: Package Linux
         if: runner.os == 'Linux'
         run: |
@@ -163,9 +173,19 @@ EOF
           zip -g "${{ matrix.archive }}" -j README.md LICENSE
 
       - uses: actions/upload-artifact@v4
+        if: runner.os != 'Windows'
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.archive }}
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            ${{ matrix.archive }}
+            GainForge-Setup-x64.exe
           if-no-files-found: error
 
   publish:

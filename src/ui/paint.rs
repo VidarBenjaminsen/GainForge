@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use crate::app::TrimEdge;
-use crate::model::fmt_clock;
+use crate::model::{fmt_clock, fmt_clock_precise};
 use crate::theme;
 
 pub fn waveform(
@@ -23,7 +23,7 @@ pub fn waveform(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |bounds, hitbox, window, cx| {
             paint_grid(bounds, 0.0, duration, window);
-            paint_columns(bounds, &peaks, playhead, duration, 0.0, duration, accent, window);
+            paint_columns(bounds, &peaks, playhead, duration, 0.0, duration, accent, None, window);
             paint_playhead(bounds, playhead, 0.0, duration, accent, window);
             bind_wave_mouse(
                 bounds,
@@ -86,7 +86,7 @@ fn wave_canvas(
         move |bounds, hitbox, window, cx| {
             paint_grid(bounds, view_start, view_span, window);
             paint_columns(
-                bounds, &peaks, playhead, duration, view_start, view_span, accent, window,
+                bounds, &peaks, playhead, duration, view_start, view_span, accent, None, window,
             );
             paint_playhead(bounds, playhead, view_start, view_span, accent, window);
             bind_wave_mouse(
@@ -109,55 +109,121 @@ pub fn edit_waveform(
     on_press: impl Fn(f32, Option<TrimEdge>, &mut Window, &mut App) + 'static,
     on_drag: impl Fn(f32, &mut Window, &mut App) + Clone + 'static,
     on_release: impl Fn(&mut Window, &mut App) + 'static,
+    on_scroll: impl Fn(f32, f32, f32, &mut Window, &mut App) + Clone + 'static,
+    on_pan_press: impl Fn(f32, &mut Window, &mut App) + 'static,
+    on_pan_drag: impl Fn(f32, f32, &mut Window, &mut App) + Clone + 'static,
+    on_pan_release: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    canvas(
-        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-        move |bounds, hitbox, window, cx| {
-            paint_grid(bounds, view_start, view_span, window);
-            paint_columns(
-                bounds, &peaks, playhead, duration, view_start, view_span, accent, window,
-            );
-            paint_playhead(bounds, playhead, view_start, view_span, accent, window);
-            paint_handle(bounds, start, view_start, view_span, accent, window);
-            paint_handle(bounds, end, view_start, view_span, accent, window);
-            window.on_mouse_event({
-                let hitbox = hitbox.clone();
-                move |event: &MouseDownEvent, phase, window, cx| {
-                    if phase == DispatchPhase::Bubble
-                        && event.button == MouseButton::Left
-                        && hitbox.is_hovered(window)
-                    {
-                        let seconds = time_at(bounds, event.position.x, view_start, view_span);
-                        let edge = near_edge(bounds, event.position.x, start, end, view_start, view_span);
-                        on_press(seconds, edge, window, cx);
-                    }
-                }
-            });
-            window.on_mouse_event({
-                let hitbox = hitbox.clone();
-                let on_drag = on_drag.clone();
-                move |event: &MouseMoveEvent, phase, window, cx| {
-                    if phase == DispatchPhase::Bubble
-                        && event.dragging()
-                        && hitbox.is_hovered(window)
-                    {
-                        on_drag(
-                            time_at(bounds, event.position.x, view_start, view_span),
-                            window,
-                            cx,
-                        );
-                    }
-                }
-            });
-            window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
-                if phase == DispatchPhase::Bubble {
-                    on_release(window, cx);
-                }
-            });
-            let _ = cx;
-        },
-    )
-    .size_full()
+    gpui::div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(time_ruler(view_start, view_span))
+        .child(
+            canvas(
+                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                move |bounds, hitbox, window, cx| {
+                    paint_grid(bounds, view_start, view_span, window);
+                    paint_columns(
+                        bounds,
+                        &peaks,
+                        playhead,
+                        duration,
+                        view_start,
+                        view_span,
+                        accent,
+                        Some((start, end)),
+                        window,
+                    );
+                    paint_trim_shade(bounds, start, end, view_start, view_span, window);
+                    paint_handle(bounds, start, view_start, view_span, accent, "Start", window, cx);
+                    paint_handle(bounds, end, view_start, view_span, accent, "End", window, cx);
+                    paint_playhead(bounds, playhead, view_start, view_span, theme::TEXT, window);
+                    paint_playhead_time(bounds, playhead, view_start, view_span, window, cx);
+                    window.on_mouse_event({
+                        let hitbox = hitbox.clone();
+                        move |event: &MouseDownEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
+                                if event.button == MouseButton::Left {
+                                    let seconds = time_at(bounds, event.position.x, view_start, view_span);
+                                    on_press(seconds, None, window, cx);
+                                } else if event.button == MouseButton::Right {
+                                    on_pan_press(event.position.x.as_f32(), window, cx);
+                                }
+                            }
+                        }
+                    });
+                    window.on_mouse_event({
+                        let on_drag = on_drag.clone();
+                        let on_pan_drag = on_pan_drag.clone();
+                        move |event: &MouseMoveEvent, phase, window, cx| {
+                            if phase != DispatchPhase::Bubble {
+                                return;
+                            }
+                            if event.dragging() {
+                                on_drag(
+                                    time_at(bounds, event.position.x, view_start, view_span),
+                                    window,
+                                    cx,
+                                );
+                            } else if event.pressed_button == Some(MouseButton::Right) {
+                                on_pan_drag(
+                                    event.position.x.as_f32(),
+                                    bounds.size.width.as_f32(),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        }
+                    });
+                    window.on_mouse_event({
+                        move |event: &MouseUpEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Bubble {
+                                if event.button == MouseButton::Right {
+                                    on_pan_release(window, cx);
+                                } else {
+                                    on_release(window, cx);
+                                }
+                            }
+                        }
+                    });
+                    window.on_mouse_event({
+                        let hitbox = hitbox.clone();
+                        move |event: &ScrollEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
+                                let delta = event.delta.pixel_delta(px(20.0));
+                                let zoom = if event.modifiers.shift {
+                                    0.0
+                                } else {
+                                    delta.y.as_f32() / 20.0
+                                };
+                                let pan = if event.modifiers.shift
+                                    || delta.x.as_f32().abs() > delta.y.as_f32().abs()
+                                {
+                                    let axis = if delta.x.as_f32().abs() > 0.01 {
+                                        delta.x.as_f32()
+                                    } else {
+                                        delta.y.as_f32()
+                                    };
+                                    -axis / 20.0
+                                } else {
+                                    0.0
+                                };
+                                on_scroll(
+                                    time_at(bounds, event.position.x, view_start, view_span),
+                                    zoom,
+                                    pan,
+                                    window,
+                                    cx,
+                                );
+                            }
+                        }
+                    });
+                },
+            )
+            .flex_1()
+            .min_h(px(0.0)),
+        )
 }
 
 pub fn meter(level: f32) -> impl IntoElement {
@@ -245,9 +311,14 @@ pub fn slider(
     canvas(
         |bounds, window, _| window.insert_hitbox(slider_bounds(bounds), HitboxBehavior::Normal),
         move |bounds, hitbox, window, _| {
+            let knob = px(14.0);
+            let inset = knob / 2.0;
             let track = Bounds::new(
-                point(bounds.origin.x, bounds.origin.y + bounds.size.height / 2.0 - px(2.0)),
-                size(bounds.size.width, px(4.0)),
+                point(
+                    bounds.origin.x + inset,
+                    bounds.origin.y + bounds.size.height / 2.0 - px(2.0),
+                ),
+                size((bounds.size.width - knob).max(px(1.0)), px(4.0)),
             );
             window.paint_quad(rounded(track, 2.0, 0x242e3c));
             let t = ((value - min) / (max - min).max(0.0001)).clamp(0.0, 1.0);
@@ -255,7 +326,7 @@ pub fn slider(
             window.paint_quad(rounded(filled, 2.0, accent));
             let knob_at = point(track.origin.x + track.size.width * t, track.origin.y + px(2.0));
             window.paint_quad(rounded(
-                Bounds::centered_at(knob_at, size(px(14.0), px(14.0))),
+                Bounds::centered_at(knob_at, size(knob, knob)),
                 7.0,
                 accent,
             ));
@@ -268,7 +339,7 @@ pub fn slider(
             let apply = {
                 let on_change = on_change.clone();
                 move |x: Pixels, window: &mut Window, cx: &mut App| {
-                    let t = fraction(bounds, x);
+                    let t = fraction(track, x);
                     on_change(min + (max - min) * t, window, cx);
                 }
             };
@@ -590,6 +661,7 @@ fn paint_columns(
     view_start: f32,
     view_span: f32,
     accent: u32,
+    trim: Option<(f32, f32)>,
     window: &mut Window,
 ) {
     let duration = duration.max(0.001);
@@ -616,7 +688,12 @@ fn paint_columns(
         let peak = peaks[i0..i1].iter().copied().fold(0.0f32, f32::max);
         let x0 = bounds.origin.x + bounds.size.width * t0;
         let h = px((peak.clamp(0.0, 1.25) * amp.as_f32()).max(0.6));
-        let color = if sec0 < playhead {
+        let outside = trim.is_some_and(|(start, end)| sec0 < start || sec0 > end);
+        let color = if outside {
+            theme::DIM
+        } else if trim.is_some() {
+            accent
+        } else if sec0 < playhead {
             accent
         } else {
             theme::WAVE_FUTURE
@@ -657,23 +734,129 @@ fn paint_playhead(
     ));
 }
 
+fn paint_trim_shade(
+    bounds: Bounds<Pixels>,
+    start: f32,
+    end: f32,
+    view_start: f32,
+    view_span: f32,
+    window: &mut Window,
+) {
+    let view_span = view_span.max(0.001);
+    let left = ((start - view_start) / view_span).clamp(0.0, 1.0);
+    let right = ((end - view_start) / view_span).clamp(0.0, 1.0);
+    if left > 0.0 {
+        window.paint_quad(fill(
+            Bounds::new(
+                bounds.origin,
+                size(bounds.size.width * left, bounds.size.height),
+            ),
+            gpui::rgba(0x060d15aa),
+        ));
+    }
+    if right < 1.0 {
+        window.paint_quad(fill(
+            Bounds::new(
+                point(bounds.origin.x + bounds.size.width * right, bounds.origin.y),
+                size(bounds.size.width * (1.0 - right), bounds.size.height),
+            ),
+            gpui::rgba(0x060d15aa),
+        ));
+    }
+}
+
 fn paint_handle(
     bounds: Bounds<Pixels>,
     seconds: f32,
     view_start: f32,
     view_span: f32,
     accent: u32,
+    label: &str,
     window: &mut Window,
+    cx: &mut App,
 ) {
-    let t = ((seconds - view_start) / view_span.max(0.001)).clamp(0.0, 1.0);
+    let t = (seconds - view_start) / view_span.max(0.001);
+    if !(0.0..=1.0).contains(&t) {
+        return;
+    }
     let x = bounds.origin.x + bounds.size.width * t;
     window.paint_quad(fill(
         Bounds::new(
-            point(x - px(1.5), bounds.origin.y),
-            size(px(3.0), bounds.size.height),
+            point(x - px(3.0), bounds.origin.y),
+            size(px(6.0), bounds.size.height),
         ),
         rgb(accent),
     ));
+    let pill_w = px(56.0);
+    let pill_x = (x - pill_w / 2.0)
+        .max(bounds.origin.x)
+        .min(bounds.origin.x + bounds.size.width - pill_w);
+    window.paint_quad(rounded(
+        Bounds::new(
+            point(pill_x, bounds.origin.y + px(6.0)),
+            size(pill_w, px(32.0)),
+        ),
+        5.0,
+        accent,
+    ));
+    paint_label(
+        window,
+        cx,
+        point(pill_x + pill_w / 2.0, bounds.origin.y + px(8.0)),
+        label,
+        11.0,
+        0x10151c,
+        TextAlign::Center,
+        Some(pill_w),
+    );
+    paint_label(
+        window,
+        cx,
+        point(pill_x + pill_w / 2.0, bounds.origin.y + px(21.0)),
+        fmt_clock_precise(seconds),
+        10.0,
+        0x10151c,
+        TextAlign::Center,
+        Some(pill_w),
+    );
+}
+
+fn paint_playhead_time(
+    bounds: Bounds<Pixels>,
+    playhead: f32,
+    view_start: f32,
+    view_span: f32,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let t = (playhead - view_start) / view_span.max(0.001);
+    if !(0.0..=1.0).contains(&t) {
+        return;
+    }
+    let x = bounds.origin.x + bounds.size.width * t;
+    let label = fmt_clock_precise(playhead);
+    let width = px(52.0);
+    let chip_x = (x - width / 2.0)
+        .max(bounds.origin.x)
+        .min(bounds.origin.x + bounds.size.width - width);
+    window.paint_quad(rounded(
+        Bounds::new(
+            point(chip_x, bounds.origin.y + bounds.size.height - px(22.0)),
+            size(width, px(18.0)),
+        ),
+        4.0,
+        0x10151c,
+    ));
+    paint_label(
+        window,
+        cx,
+        point(chip_x + width / 2.0, bounds.origin.y + bounds.size.height - px(20.0)),
+        label,
+        11.0,
+        theme::TEXT,
+        TextAlign::Center,
+        Some(width),
+    );
 }
 
 fn paint_triangle(window: &mut Window, center: gpui::Point<Pixels>, width: Pixels, height: Pixels) {
@@ -776,40 +959,8 @@ fn time_step(duration: f32) -> f32 {
     600.0
 }
 
-fn near_edge(
-    bounds: Bounds<Pixels>,
-    x: Pixels,
-    start: f32,
-    end: f32,
-    view_start: f32,
-    view_span: f32,
-) -> Option<TrimEdge> {
-    let start_x = x_at(bounds, start, view_start, view_span);
-    let end_x = x_at(bounds, end, view_start, view_span);
-    let near_start = (x - start_x).abs() <= px(12.0);
-    let near_end = (x - end_x).abs() <= px(12.0);
-    if near_start && near_end {
-        if (x - start_x).abs() <= (x - end_x).abs() {
-            Some(TrimEdge::Start)
-        } else {
-            Some(TrimEdge::End)
-        }
-    } else if near_start {
-        Some(TrimEdge::Start)
-    } else if near_end {
-        Some(TrimEdge::End)
-    } else {
-        None
-    }
-}
-
 fn time_at(bounds: Bounds<Pixels>, x: Pixels, view_start: f32, view_span: f32) -> f32 {
     view_start + fraction(bounds, x) * view_span.max(0.001)
-}
-
-fn x_at(bounds: Bounds<Pixels>, seconds: f32, view_start: f32, view_span: f32) -> Pixels {
-    let t = ((seconds - view_start) / view_span.max(0.001)).clamp(0.0, 1.0);
-    bounds.origin.x + bounds.size.width * t
 }
 
 fn fraction(bounds: Bounds<Pixels>, x: Pixels) -> f32 {

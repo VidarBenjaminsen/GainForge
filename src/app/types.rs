@@ -31,7 +31,6 @@ pub enum Popup {
     Input,
     Output,
     Buffer,
-    Project,
     Track(u64),
 }
 

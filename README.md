@@ -10,7 +10,8 @@ The app is a single dark window with session tabs, a live track list, waveform t
 
 You can run GainForge without building it from source. Tagged builds are published on [GitHub Releases](https://github.com/VidarBenjaminsen/GainForge/releases):
 
-- Windows: `GainForge-windows-x64.zip` — unpack and run `GainForge.exe`
+- Windows installer: `GainForge-Setup-x64.exe`
+- Windows zip: `GainForge-windows-x64.zip` — unpack and run `GainForge.exe`
 - Linux: `GainForge-linux-x64.tar.gz` — unpack and run `gainforge`
 - macOS: `GainForge-macos-arm64.zip` — unpack and open `GainForge.app`
 
@@ -43,7 +44,7 @@ A typical session looks like this:
 
 ### Song detection
 
-When a take stops, GainForge scans the recording and keeps the songs. Quiet patches, talking, and short jams that only show a part are counted as skipped. A steady beat and the usual song length in that take both count. Settings control:
+When a take stops, GainForge scans the recording and keeps the songs. Quiet patches, talking, and short jams that only show a part are counted as skipped. A steady beat counts, and a shorter song is kept when it is still a full performance. Settings control:
 
 - **Minimum song** length
 - **Gap between songs** — a short stop stays inside the same track
@@ -54,11 +55,11 @@ Each kept song is analyzed for a key and tempo guess, shown under the track name
 
 - Session tabs across the top. Closing a tab hides the session; deleting it removes the files.
 - Track list with duration, ready state, and play controls.
-- Waveform scrubbing for the session or the selected song.
+- Waveform scrubbing for the selected song. Full takes play from **Recordings**.
 - Waveform zoom with **−**, **+**, and **Fit**. The mouse wheel zooms around the pointer; Shift-wheel pans.
 - Edit view for trim handles, zoom, **Split here**, and **Split at gaps**.
-- **Add Track** opens a file picker and imports WAV or MP3 as a new track. **Add recording** opens a file picker and lets the song finder cut the file into songs.
-- Export one track as WAV, every finished track into `sessions/{session name}/`, or separated stems into a folder.
+- **Add Track** opens a file picker and imports WAV or MP3 as a new track. **Add recording** opens a file picker and lets the song finder cut the file into songs. On **Recordings**, the plus icon on a take creates a track from that file so you can set the start and end.
+- Export one track, every finished track into `sessions/{session name}/`, or separated stems into a folder. **Settings → General → Export format** chooses MP3 or WAV.
 
 ### Stems
 
@@ -66,7 +67,7 @@ Stem separation is local DSP: attacks go to drums, low sustain to bass, centered
 
 ### Sessions, effects, and shortcuts
 
-- **Recordings** keeps every take, including the parts between songs.
+- **Recordings** keeps every take, including the parts between songs. The plus icon on a take creates a track from that recording so you can set the start and end.
 - **Sessions** lists every project, with rename and delete.
 - **Effects** sets monitor level, playback level, high-pass, and compressor.
 - **Settings** opens on a left-hand list: **General** for accent color, song detection, and the sessions folder, and **Hotkeys** for shortcuts.
@@ -109,7 +110,7 @@ git tag v1.3.0
 git push origin v1.3.0
 ```
 
-GitHub Actions then builds Windows, Linux, and macOS packages and attaches them to the matching GitHub Release.
+GitHub Actions then builds the Windows installer plus Windows, Linux, and macOS packages and attaches them to the matching GitHub Release. CI also builds the Windows installer on every push and pull request.
 
 ## Default hotkeys
 
@@ -132,7 +133,7 @@ Projects, recordings, stems, and settings are stored in the GainForge data direc
 - Windows: `%APPDATA%\GainForge\GainForge\data`
 - Override with the `GAINFORGE_DATA` environment variable
 
-Each session has a `project.json` plus `recordings` and `stems` folders. **Export all tracks** writes WAV files under `sessions/{session name}/` inside that data directory.
+Each session has a `project.json` plus `recordings` and `stems` folders. The export icon on Live Tracks or Sessions writes files in the chosen export format under `sessions/{session name}/` inside that data directory.
 
 ## Stack
 

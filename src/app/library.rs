@@ -71,8 +71,7 @@ impl GainApp {
             name: name.clone(),
         });
         self.nav = Nav::Tracks;
-        self.center = Center::Session;
-        self.fit_wave();
+        self.show_tracks();
         let tx = self.add_tx.clone();
         let min_song = self.settings.min_song_secs;
         let gap = self.settings.gap_secs;
@@ -160,10 +159,62 @@ impl GainApp {
         }
     }
 
-    pub fn export_track(&mut self, id: u64, dest: PathBuf) {
+    pub fn create_track_from_recording(&mut self, rec_id: u64) {
+        if !self.tab_open() {
+            self.toast("Open a session before creating a track.");
+            return;
+        }
+        let Some(rec) = self
+            .project()
+            .recordings
+            .iter()
+            .find(|recording| recording.id == rec_id)
+            .cloned()
+        else {
+            self.toast("That recording is missing.");
+            return;
+        };
+        if !rec.path.exists() {
+            self.toast("That recording file is missing.");
+            return;
+        }
+        self.engine.stop_play();
+        let duration = rec.frames as f32 / rec.sample_rate.max(1) as f32;
+        let id = model::next_id();
+        let number = self.project().tracks.len() + 1;
+        self.project_mut().tracks.push(Track {
+            id,
+            name: format!("Track {number} - {}", rec.name),
+            subtitle: rec.name.clone(),
+            duration,
+            peaks: rec.peaks.clone(),
+            initial: rec.name.chars().next().unwrap_or('R').to_string(),
+            hue: (number as f32 * 0.17) % 1.0,
+            ready: true,
+            playhead: 0.0,
+            source: TrackSource::Clip {
+                path: rec.path.clone(),
+                start_frame: 0,
+                end_frame: rec.frames,
+                sample_rate: rec.sample_rate,
+            },
+            stems: None,
+            name_locked: true,
+            live: false,
+            recording_id: Some(rec_id),
+        });
+        self.selected = Some(id);
+        self.nav = Nav::Tracks;
+        self.show_edit(id);
+        self.dirty = true;
+        self.toast("Set the start and end, then save the track.");
+    }
+
+    pub fn export_track(&mut self, id: u64, mut dest: PathBuf) {
         let Some(track) = self.project().track(id).cloned() else {
             return;
         };
+        dest.set_extension(self.settings.export_format.extension());
         match export_track_audio(&track, &dest) {
             Ok(()) => self.toast(format!("Exported {}", dest.display())),
             Err(err) => self.toast(err),
@@ -171,19 +222,24 @@ impl GainApp {
     }
 
     pub fn export_track_name(&self, id: u64) -> Option<String> {
+        let ext = self.settings.export_format.extension();
         self.project()
             .track(id)
-            .map(|track| format!("{}.wav", slug(&track.name)))
+            .map(|track| format!("{}.{ext}", slug(&track.name)))
     }
 
-    /// Write every finished track into sessions/{session name}/{track name}.wav.
+    /// Write every finished track into sessions/{session name}/.
     pub fn export_all_tracks(&mut self) {
-        if self.projects.is_empty() {
+        self.export_project_tracks(self.active);
+    }
+
+    pub fn export_project_tracks(&mut self, index: usize) {
+        let ext = self.settings.export_format.extension();
+        let Some(project) = self.projects.get(index) else {
             return;
-        }
-        let session = file_stem(&self.project().name);
-        let tracks: Vec<Track> = self
-            .project()
+        };
+        let session = file_stem(&project.name);
+        let tracks: Vec<Track> = project
             .tracks
             .iter()
             .filter(|track| !track.live)
@@ -209,7 +265,7 @@ impl GainApp {
                 stem = format!("{base} {number}");
                 number += 1;
             }
-            let dest = dir.join(format!("{stem}.wav"));
+            let dest = dir.join(format!("{stem}.{ext}"));
             match export_track_audio(track, &dest) {
                 Ok(()) => exported += 1,
                 Err(_) => failed += 1,
@@ -231,9 +287,17 @@ impl GainApp {
             self.toast("Separate the instruments before exporting stems.");
             return;
         };
+        let ext = self.settings.export_format.extension();
         for (index, label) in analyze::STEM_LABELS.iter().enumerate() {
-            let dest = dir.join(format!("{label}.wav"));
-            if let Err(err) = std::fs::copy(&stems.paths[index], &dest) {
+            let dest = dir.join(format!("{label}.{ext}"));
+            let result = if self.settings.export_format == crate::model::ExportFormat::Mp3 {
+                export_wav_as_mp3(&stems.paths[index], &dest)
+            } else {
+                std::fs::copy(&stems.paths[index], &dest)
+                    .map(|_| ())
+                    .map_err(|err| err.to_string())
+            };
+            if let Err(err) = result {
                 self.toast(format!("Could not export {label}: {err}"));
                 return;
             }
@@ -252,8 +316,7 @@ impl GainApp {
         self.projects.push(project);
         self.active = self.projects.len() - 1;
         self.selected = None;
-        self.center = Center::Session;
-        self.fit_wave();
+        self.show_tracks();
         self.engine.stop_play();
         self.audition = Audition::None;
         self.dirty = true;
@@ -271,8 +334,7 @@ impl GainApp {
         self.audition = Audition::None;
         self.active = index;
         self.selected = self.project().tracks.first().map(|t| t.id);
-        self.center = Center::Session;
-        self.fit_wave();
+        self.show_tracks();
         self.dirty = true;
     }
 
@@ -356,7 +418,7 @@ impl GainApp {
         };
         self.active = index;
         self.selected = self.project().tracks.first().map(|track| track.id);
-        self.center = Center::Session;
+        self.show_tracks();
     }
 
     pub fn confirm_pending(&mut self) {
@@ -384,15 +446,15 @@ impl GainApp {
                     self.focus_an_open_tab();
                 } else {
                     self.selected = self.project().tracks.first().map(|track| track.id);
-                    self.center = Center::Session;
+                    self.show_tracks();
                 }
                 self.dirty = true;
             }
             Confirm::DeleteTrack(id) => {
                 self.project_mut().tracks.retain(|t| t.id != id);
                 if self.selected == Some(id) {
-                    self.selected = None;
-                    self.center = Center::Session;
+                    self.selected = self.project().tracks.first().map(|track| track.id);
+                    self.show_tracks();
                 }
                 self.dirty = true;
             }
