@@ -4,7 +4,7 @@ GainForge is a desktop band-practice recorder. It captures a full rehearsal, kee
 
 The app is a single dark window with session tabs, a live track list, waveform transport, and always-visible input/output meters.
 
-![GainForge session view after a rehearsal has been split into songs](docs/images/tracks.png)
+![GainForge after a rehearsal has been split into songs](docs/images/tracks.png)
 
 ## Download
 
@@ -29,7 +29,7 @@ A typical session looks like this:
 6. Separate a finished track into stems, then mute, solo, and mix those lanes.
 7. Export one track, every track in the session, or the four stem files.
 
-![A detected song opened in the waveform view](docs/images/track.png)
+![A song opened in the waveform view](docs/images/track.png)
 
 ## Features
 
