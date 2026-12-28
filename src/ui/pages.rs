@@ -522,10 +522,10 @@ fn general_settings(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> i
         )))
         .child(slider_row(
             "Minimum song",
-            "Shorter bursts are dropped unless they are the only thing in the take.",
+            "Shorter jams, talk, and quiet bursts are dropped unless they are the only thing in the take.",
             studio.app.settings.min_song_secs,
-            3.0,
-            30.0,
+            8.0,
+            120.0,
             format!("{:.0} s", studio.app.settings.min_song_secs),
             accent,
             cx,

@@ -480,6 +480,9 @@ fn prepare_added_recording(
         let _ = std::fs::remove_file(dest);
         err
     })?;
-    let split = analyze::find_segments(&info.peaks, PEAK_HOP, info.rate, min_song, gap);
+    let mut split = analyze::find_segments(&info.peaks, PEAK_HOP, info.rate, min_song, gap);
+    if let Ok((mono, file_rate)) = wavio::read_mono(dest, 0, info.frames) {
+        split = analyze::refine_split_with_audio(split, &mono, file_rate.max(info.rate).max(1), min_song);
+    }
     Ok((info, split))
 }

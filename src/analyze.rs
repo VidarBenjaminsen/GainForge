@@ -112,7 +112,19 @@ pub fn find_segments(
         let padded_end = (end + pad_bins).min(right_limit).max(padded_start + 1);
         songs.push((to_secs(padded_start), to_secs(padded_end)));
     }
-    Split { songs, skipped }
+    let mut split = Split { songs, skipped };
+    reject_non_songs(&mut split, peaks, hop, sample_rate, min_song, None);
+    split
+}
+
+/// Re-check the peak split with the recording itself. Talk, noodling, and
+/// short demonstration jams can look loud enough to survive the peak gate.
+pub fn refine_split_with_audio(mut split: Split, mono: &[f32], sample_rate: u32, min_song: f32) -> Split {
+    if split.songs.is_empty() || sample_rate == 0 || mono.is_empty() {
+        return split;
+    }
+    reject_non_songs(&mut split, &[], 1, sample_rate, min_song, Some(mono));
+    split
 }
 
 fn smooth_peaks(peaks: &[f32], hop: usize, sample_rate: u32, seconds: f32) -> Vec<f32> {
@@ -359,6 +371,192 @@ fn split_region(peaks: &[f32], start: usize, end: usize, hop: usize, rate: u32, 
     } else {
         pieces
     }
+}
+
+/// Drop pieces that are not a rehearsal song: a quiet patch, talking, or a
+/// short jam that only shows a part. When the take already has full-length
+/// songs, a much shorter burst is treated as one of those leftovers.
+fn reject_non_songs(
+    split: &mut Split,
+    peaks: &[f32],
+    hop: usize,
+    sample_rate: u32,
+    min_song: f32,
+    mono: Option<&[f32]>,
+) {
+    if split.songs.is_empty() {
+        return;
+    }
+    let durations: Vec<f32> = split
+        .songs
+        .iter()
+        .map(|(start, end)| (end - start) as f32)
+        .collect();
+    let mut long: Vec<f32> = durations.iter().copied().filter(|dur| *dur >= 90.0).collect();
+    let typical = if long.len() >= 2 {
+        median_f32(&mut long)
+    } else {
+        0.0
+    };
+    // A rehearsal song is usually a couple of minutes. Once the take has a
+    // set of those, a piece well under that length is a jam or a false cut.
+    let jam_cut = if typical >= 110.0 {
+        (typical * 0.72).clamp(80.0, 132.0)
+    } else {
+        0.0
+    };
+
+    let mut kept = Vec::new();
+    let mut dropped = 0usize;
+    for (index, (start, end)) in split.songs.iter().copied().enumerate() {
+        let dur = durations[index];
+        if dur + 0.05 < min_song {
+            dropped += 1;
+            continue;
+        }
+        if jam_cut > 0.0 && dur < jam_cut {
+            dropped += 1;
+            continue;
+        }
+        if song_is_quiet_patch(peaks, hop, sample_rate, start, end) {
+            dropped += 1;
+            continue;
+        }
+        if let Some(samples) = mono {
+            if song_is_talk_or_noodling(samples, sample_rate, start, end, dur) {
+                dropped += 1;
+                continue;
+            }
+        }
+        kept.push((start, end));
+    }
+
+    if kept.is_empty() {
+        if let Some((start, end)) = split
+            .songs
+            .iter()
+            .copied()
+            .max_by(|a, b| (a.1 - a.0).partial_cmp(&(b.1 - b.0)).unwrap_or(std::cmp::Ordering::Equal))
+        {
+            if end - start >= 3.0 {
+                kept.push((start, end));
+                dropped = dropped.saturating_sub(1);
+            }
+        }
+    }
+
+    split.skipped += dropped;
+    split.songs = kept;
+}
+
+fn song_is_quiet_patch(peaks: &[f32], hop: usize, sample_rate: u32, start: f64, end: f64) -> bool {
+    if peaks.is_empty() || hop == 0 || sample_rate == 0 {
+        return false;
+    }
+    let a = ((start.max(0.0) * sample_rate as f64) / hop as f64) as usize;
+    let b = ((end.max(0.0) * sample_rate as f64) / hop as f64) as usize;
+    let b = b.min(peaks.len());
+    if a >= b || a >= peaks.len() {
+        return false;
+    }
+    let slice = &peaks[a..b];
+    let mut mean = 0.0f32;
+    let mut loud = 0usize;
+    for peak in slice {
+        mean += *peak;
+        if *peak >= 0.08 {
+            loud += 1;
+        }
+    }
+    mean /= slice.len() as f32;
+    let duty = loud as f32 / slice.len() as f32;
+    mean < 0.035 && duty < 0.12
+}
+
+fn song_is_talk_or_noodling(mono: &[f32], sample_rate: u32, start: f64, end: f64, dur: f32) -> bool {
+    let a = (start.max(0.0) * sample_rate as f64) as usize;
+    let b = ((end.max(0.0) * sample_rate as f64) as usize).min(mono.len());
+    if a >= b {
+        return false;
+    }
+    let slice = &mono[a..b];
+    let take = (sample_rate as usize * 24).min(slice.len());
+    let from = slice.len().saturating_sub(take) / 2;
+    let window = &slice[from..from + take];
+    let tempo = estimate_tempo(window, sample_rate);
+    let musical = is_musical(window, sample_rate);
+    let pulse = pulse_strength(window, sample_rate);
+    if !musical && pulse < 0.10 {
+        return true;
+    }
+    // Talking and loose noodling wander instead of holding a beat. A short
+    // leftover with no steady pulse is not a song.
+    if dur < 100.0 && tempo.is_none() && pulse < 0.12 {
+        return true;
+    }
+    if dur < 80.0 && pulse < 0.09 {
+        return true;
+    }
+    false
+}
+
+fn pulse_strength(mono: &[f32], sample_rate: u32) -> f32 {
+    if sample_rate == 0 || mono.len() < sample_rate as usize {
+        return 0.0;
+    }
+    let win = 1024usize;
+    let hop = 512usize;
+    let mut env = Vec::new();
+    let mut prev = 0.0f32;
+    let mut i = 0;
+    while i + win <= mono.len() {
+        let mut energy = 0.0f32;
+        for sample in &mono[i..i + win] {
+            energy += sample * sample;
+        }
+        energy /= win as f32;
+        env.push((energy - prev).max(0.0));
+        prev = energy;
+        i += hop;
+    }
+    if env.len() < 16 {
+        return 0.0;
+    }
+    let mean = env.iter().sum::<f32>() / env.len() as f32;
+    for value in &mut env {
+        *value -= mean;
+    }
+    let env_rate = sample_rate as f32 / hop as f32;
+    let min_lag = (env_rate * 60.0 / 180.0).round() as usize;
+    let max_lag = (env_rate * 60.0 / 70.0).round() as usize;
+    let max_lag = max_lag.min(env.len() / 2);
+    if max_lag <= min_lag {
+        return 0.0;
+    }
+    let mut best = 0.0f32;
+    for lag in min_lag..=max_lag {
+        let mut corr = 0.0f32;
+        let mut a = 0.0f32;
+        let mut b = 0.0f32;
+        for i in 0..env.len() - lag {
+            corr += env[i] * env[i + lag];
+            a += env[i] * env[i];
+            b += env[i + lag] * env[i + lag];
+        }
+        let norm = (a * b).sqrt();
+        if norm > 1.0e-8 {
+            best = best.max(corr / norm);
+        }
+    }
+    best
+}
+
+fn median_f32(values: &mut [f32]) -> f32 {
+    if values.is_empty() {
+        return 0.0;
+    }
+    values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    values[values.len() / 2]
 }
 
 /// Move the edges in from quiet lead-in and tail until the bins are part of the song.
@@ -1117,6 +1315,52 @@ mod tests {
         peaks[2110] = 0.40;
         let split = find_segments(&peaks, hop, rate, 8.0, 5.0);
         assert_eq!(split.songs.len(), 2, "{split:?}");
+    }
+
+    #[test]
+    fn real_takes_keep_the_rehearsal_songs() {
+        let takes = [
+            (
+                r"C:\Users\VidarPettersen\AppData\Roaming\GainForge\GainForge\data\projects\105\recordings\rec_262.wav",
+                13usize,
+            ),
+            (
+                r"C:\Users\VidarPettersen\AppData\Roaming\GainForge\GainForge\data\projects\86\recordings\rec_135.wav",
+                13usize,
+            ),
+        ];
+        for (path, expect) in takes {
+            let path = std::path::Path::new(path);
+            if !path.exists() {
+                continue;
+            }
+            let info = crate::wavio::scan(path, PEAK_HOP).expect("scan take");
+            let mut split = find_segments(&info.peaks, PEAK_HOP, info.rate, 8.0, 5.0);
+            eprintln!("peaks {} -> {split:?}", path.display());
+            let (mono, rate) = crate::wavio::read_mono(path, 0, info.frames).expect("read take");
+            split = refine_split_with_audio(split, &mono, rate, 8.0);
+            eprintln!("audio {} -> {split:?}", path.display());
+            assert_eq!(split.songs.len(), expect, "{} -> {split:?}", path.display());
+        }
+    }
+
+    #[test]
+    fn drops_a_short_jam_when_the_take_has_full_songs() {
+        let hop = 100usize;
+        let rate = 1000u32;
+        let mut peaks = vec![0.02f32; 5200];
+        for i in 20..1820 {
+            peaks[i] = 0.62;
+        }
+        for i in 2000..3800 {
+            peaks[i] = 0.60;
+        }
+        for i in 4000..4300 {
+            peaks[i] = 0.58;
+        }
+        let split = find_segments(&peaks, hop, rate, 8.0, 5.0);
+        assert_eq!(split.songs.len(), 2, "{split:?}");
+        assert!(split.skipped >= 1, "{split:?}");
     }
 
     #[test]

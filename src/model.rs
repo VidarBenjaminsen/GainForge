@@ -286,7 +286,7 @@ impl Default for Settings {
             compressor: 0.2,
             input_device: String::new(),
             output_device: String::new(),
-            min_song_secs: 8.0,
+            min_song_secs: 45.0,
             gap_secs: 5.0,
             open_tabs: Vec::new(),
             tabs_ready: false,

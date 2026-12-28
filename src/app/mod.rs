@@ -515,13 +515,21 @@ impl GainApp {
         };
         let number = self.project().recordings.len() + 1;
         let id = self.live_token;
-        let split = analyze::find_segments(
+        let mut split = analyze::find_segments(
             &peaks,
             PEAK_HOP,
             done.rate.max(1),
             self.settings.min_song_secs,
             self.settings.gap_secs,
         );
+        if let Ok((mono, file_rate)) = wavio::read_mono(&done.path, 0, done.frames) {
+            split = analyze::refine_split_with_audio(
+                split,
+                &mono,
+                file_rate.max(done.rate).max(1),
+                self.settings.min_song_secs,
+            );
+        }
         let index = self.active.min(self.projects.len().saturating_sub(1));
         self.cut_recording(
             index,

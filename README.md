@@ -43,7 +43,7 @@ A typical session looks like this:
 
 ### Song detection
 
-When a take stops, GainForge scans the recording and keeps musical stretches that last long enough. Shorter or quieter sections are counted as skipped. Settings control:
+When a take stops, GainForge scans the recording and keeps the songs. Quiet patches, talking, and short jams that only show a part are counted as skipped. A steady beat and the usual song length in that take both count. Settings control:
 
 - **Minimum song** length
 - **Gap between songs** — a short stop stays inside the same track
