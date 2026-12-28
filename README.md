@@ -63,7 +63,7 @@ Stem separation is local DSP: attacks go to drums, low sustain to bass, centered
 
 ## Download
 
-Tagged builds are published on [GitHub Releases](https://github.com/VidarBenjaminsen/GainForge/releases):
+Version builds are published on [GitHub Releases](https://github.com/VidarBenjaminsen/GainForge/releases):
 
 - Windows: `GainForge-windows-x64.zip`
 - Linux: `GainForge-linux-x64.tar.gz`
@@ -92,15 +92,9 @@ The first launch creates demo sessions if no projects exist yet. Record from a r
 ## Publishing a release
 
 1. Bump `version` in `Cargo.toml`.
-2. Commit the version bump.
-3. Tag the commit with the same version, prefixed with `v`:
+2. Commit and push that change to `master`.
 
-```bash
-git tag v1.3.0
-git push origin v1.3.0
-```
-
-GitHub Actions then builds Windows, Linux, and macOS packages and attaches them to the matching GitHub Release.
+GitHub Actions then builds Windows, Linux, and macOS packages and publishes them as GitHub Release `v` plus the new version. Other `Cargo.toml` edits do not publish.
 
 ## Default hotkeys
 
