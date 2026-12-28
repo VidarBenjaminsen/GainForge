@@ -1,659 +1,1087 @@
-//! Recordings, sessions, effects, settings, and the modal dialogs.
+//! Recordings, sessions, effects, hotkeys, settings, and overlays.
 
-use std::path::PathBuf;
-
-use egui::{
-    Align2, Color32, CornerRadius, Margin, Rect, ScrollArea, Stroke, TextEdit, Ui, UiBuilder, pos2,
-    vec2,
+use gpui::{
+    anchored, deferred, div, point, prelude::*, px, rgb, Anchor, Context, FontWeight,
+    InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window,
 };
 
-use crate::app::{Audition, Confirm, GainApp, Popup, Rename, RenameTarget};
-use crate::model::{fmt_mmss, Nav};
+use super::icons::{self, icon};
+use super::paint;
+use super::Studio;
+use crate::app::{Audition, Confirm, Popup, SettingsTab};
+use crate::model::{fmt_mmss, HotkeyAction, Nav};
 use crate::theme;
 
-use super::widgets;
-
-pub fn show(app: &mut GainApp, ui: &mut Ui, rect: Rect) {
-    match app.nav {
-        Nav::Recordings => recordings(app, ui, rect),
-        Nav::Sessions => sessions(app, ui, rect),
-        Nav::Effects => effects(app, ui, rect),
-        Nav::Hotkeys => hotkeys(app, ui, rect),
-        Nav::Settings => settings(app, ui, rect),
-        Nav::Tracks => {}
+pub fn page(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl IntoElement {
+    match studio.app.nav {
+        Nav::Recordings => recordings(studio, accent, cx).into_any_element(),
+        Nav::Sessions => sessions(studio, accent, cx).into_any_element(),
+        Nav::Effects => effects(studio, accent, cx).into_any_element(),
+        Nav::Settings => settings(studio, accent, cx).into_any_element(),
+        Nav::Tracks => div().into_any_element(),
     }
 }
 
-fn page_title(ui: &Ui, rect: &mut Rect, title: &str, subtitle: &str) {
-    widgets::text(ui, rect.left_top() + vec2(8.0, 8.0), Align2::LEFT_TOP, title, 22.0, true, theme::TEXT);
-    widgets::text(
-        ui,
-        rect.left_top() + vec2(8.0, 36.0),
-        Align2::LEFT_TOP,
-        subtitle,
-        13.0,
-        false,
-        theme::MUTED,
-    );
-    *rect = Rect::from_min_max(pos2(rect.left(), rect.top() + 68.0), rect.max);
+fn card() -> gpui::Div {
+    div()
+        .flex_1()
+        .min_h(px(0.0))
+        .m_3()
+        .p_4()
+        .rounded_xl()
+        .bg(rgb(theme::PANEL))
+        .border_1()
+        .border_color(rgb(theme::STROKE))
+        .overflow_hidden()
+        .flex()
+        .flex_col()
 }
 
-fn recordings(app: &mut GainApp, ui: &mut Ui, mut rect: Rect) {
-    widgets::card(ui.painter(), rect.shrink(12.0), 14, theme::PANEL);
-    rect = rect.shrink(28.0);
-    page_title(ui, &mut rect, "Recordings", "Every take is kept, including the parts between songs.");
-    if app.tab_open() {
-        let add = Rect::from_min_size(pos2(rect.right() - 156.0, rect.top() - 52.0), vec2(148.0, 32.0));
-        if widgets::click(ui, "add-recording", add).clicked() {
-            app.add_recording();
-        }
-        ui.painter().rect_filled(add, CornerRadius::same(8), theme::accent(app.settings.accent));
-        widgets::text(ui, add.center(), Align2::CENTER_CENTER, "Add recording", 13.0, true, Color32::WHITE);
-    }
-    if !app.tab_open() {
-        widgets::text(ui, rect.left_top() + vec2(8.0, 12.0), Align2::LEFT_TOP, "Open a session to see its recordings.", 14.0, false, theme::MUTED);
-        return;
-    }
-    let rows: Vec<(u64, String, f32, f32, usize, usize, Vec<f32>, PathBuf)> = app
-        .project()
-        .recordings
-        .iter()
-        .map(|rec| {
-            let seconds = rec.frames as f32 / rec.sample_rate.max(1) as f32;
-            (
-                rec.id,
-                rec.name.clone(),
-                seconds,
-                rec.playhead,
-                rec.kept,
-                rec.skipped,
-                rec.peaks.clone(),
-                rec.path.clone(),
-            )
+fn recordings(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl IntoElement {
+    let rows = studio.app.project().recordings.clone();
+    card()
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .child(div().text_2xl().child("Recordings"))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(theme::MUTED))
+                                .child("Every take is kept, including the parts between songs."),
+                        ),
+                )
+                .when(studio.app.tab_open(), |el| {
+                    el.child(
+                        div()
+                            .id("add-recording")
+                            .px_3()
+                            .py_1()
+                            .rounded_md()
+                            .bg(rgb(accent))
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .cursor_pointer()
+                            .on_click(cx.listener(|studio, _, window, cx| {
+                                studio.prompt_add_recording(window, cx);
+                                cx.notify();
+                            }))
+                            .child(icon(icons::PLUS, 14.0, theme::TEXT))
+                            .child(if studio.app.adding_recording.is_some() {
+                                "Adding…"
+                            } else {
+                                "Add recording"
+                            }),
+                    )
+                }),
+        )
+        .child(if !studio.app.tab_open() {
+            div()
+                .mt_3()
+                .text_color(rgb(theme::MUTED))
+                .child("Open a session to see its recordings.")
+                .into_any_element()
+        } else if rows.is_empty() && !studio.app.adding_here() {
+            div()
+                .mt_3()
+                .text_color(rgb(theme::MUTED))
+                .child("No recordings in this project yet.")
+                .into_any_element()
+        } else {
+            div()
+                .id("recording-scroll")
+                .mt_3()
+                .flex_1()
+                .overflow_y_scroll()
+                .when(studio.app.adding_here(), |el| {
+                    el.child(skeleton_recording(studio.app.time))
+                })
+                .children(rows.into_iter().map(|rec| {
+                    let seconds = rec.frames as f32 / rec.sample_rate.max(1) as f32;
+                    let playing = studio.app.engine.is_playing()
+                        && studio.app.audition == Audition::Recording(rec.id);
+                    let path = rec.path.clone();
+                    div()
+                        .mb_2()
+                        .p_3()
+                        .rounded_lg()
+                        .bg(rgb(theme::ROW))
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("rec-badge-{}", rec.id)))
+                                .w(px(36.0))
+                                .h(px(36.0))
+                                .flex_shrink_0()
+                                .cursor_pointer()
+                                .on_click(cx.listener({
+                                    let id = rec.id;
+                                    move |studio, _, _, cx| {
+                                        studio.app.toggle_recording_playback(id);
+                                        cx.notify();
+                                    }
+                                }))
+                                .child(paint::play_badge(
+                                    playing,
+                                    if playing { accent } else { 0x202a3a },
+                                )),
+                        )
+                        .child(
+                            div()
+                                .w(px(180.0))
+                                .flex_shrink_0()
+                                .child(div().child(rec.name.clone()))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(theme::MUTED))
+                                        .child(format!(
+                                            "{}   ·   {} kept   ·   {} skipped",
+                                            fmt_mmss(seconds),
+                                            rec.kept,
+                                            rec.skipped
+                                        )),
+                                ),
+                        )
+                        .child(div().flex_1().min_w(px(0.0)).h(px(48.0)).child(paint::waveform(
+                            rec.peaks.clone(),
+                            rec.playhead,
+                            seconds.max(0.1),
+                            accent,
+                            super::bind(cx, {
+                                let id = rec.id;
+                                move |studio, seconds| studio.app.seek_recording(id, seconds)
+                            }),
+                            super::bind(cx, {
+                                let id = rec.id;
+                                move |studio, seconds| studio.app.seek_recording(id, seconds)
+                            }),
+                        )))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .flex_shrink_0()
+                                .child(icon_button(
+                                    SharedString::from(format!("rec-play-{}", rec.id)),
+                                    if playing { icons::PAUSE } else { icons::PLAY },
+                                    theme::TEXT,
+                                    cx,
+                                    {
+                                        let id = rec.id;
+                                        move |studio, cx| {
+                                            studio.app.toggle_recording_playback(id);
+                                            cx.notify();
+                                        }
+                                    },
+                                ))
+                                .child(icon_button(
+                                    SharedString::from(format!("rec-open-{}", rec.id)),
+                                    icons::FOLDER,
+                                    theme::TEXT,
+                                    cx,
+                                    move |studio, cx| {
+                                        studio.app.reveal(&path);
+                                        cx.notify();
+                                    },
+                                ))
+                                .child(icon_button(
+                                    SharedString::from(format!("rec-del-{}", rec.id)),
+                                    icons::TRASH,
+                                    theme::MUTED,
+                                    cx,
+                                    {
+                                        let id = rec.id;
+                                        move |studio, cx| {
+                                            studio.app.confirm = Some(Confirm::DeleteRecording(id));
+                                            cx.notify();
+                                        }
+                                    },
+                                )),
+                        )
+                }))
+                .into_any_element()
         })
-        .collect();
-    if rows.is_empty() {
-        widgets::text(ui, rect.left_top() + vec2(8.0, 12.0), Align2::LEFT_TOP, "No recordings in this project yet.", 14.0, false, theme::MUTED);
-        return;
-    }
-    let mut child = ui.new_child(UiBuilder::new().max_rect(rect).id_salt("recordings"));
-    ScrollArea::vertical().auto_shrink([false, false]).show(&mut child, |ui| {
-        for (id, name, seconds, playhead, kept, skipped, peaks, path) in &rows {
-            let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 92.0), egui::Sense::hover());
-            ui.painter().rect_filled(area.shrink2(vec2(0.0, 4.0)), CornerRadius::same(10), Color32::from_rgb(8, 14, 22));
-            widgets::text(ui, area.left_top() + vec2(16.0, 18.0), Align2::LEFT_CENTER, name, 15.0, true, theme::TEXT);
-            widgets::text(
-                ui,
-                area.left_top() + vec2(16.0, 40.0),
-                Align2::LEFT_CENTER,
-                format!("{}   ·   {kept} kept   ·   {skipped} skipped", fmt_mmss(*seconds)),
-                12.0,
-                false,
-                theme::MUTED,
-            );
-            let wave = Rect::from_min_max(pos2(area.left() + 220.0, area.top() + 16.0), pos2(area.right() - 250.0, area.bottom() - 16.0));
-            widgets::waveform(ui, wave, peaks, *playhead, seconds.max(0.1), theme::accent(app.settings.accent));
-            let hit = widgets::click(ui, ("rec-wave", *id), wave);
-            if let Some(pos) = hit.interact_pointer_pos() {
-                if hit.clicked() || hit.dragged() {
-                    let t = ((pos.x - wave.left()) / wave.width()).clamp(0.0, 1.0);
-                    app.seek_recording(*id, t * seconds);
-                }
-            }
-            let play = Rect::from_min_size(pos2(area.right() - 232.0, area.center().y - 14.0), vec2(64.0, 28.0));
-            let open = Rect::from_min_size(pos2(area.right() - 160.0, area.center().y - 14.0), vec2(64.0, 28.0));
-            let delete = Rect::from_min_size(pos2(area.right() - 88.0, area.center().y - 14.0), vec2(72.0, 28.0));
-            if widgets::click(ui, ("rec-play", *id), play).clicked() {
-                app.toggle_recording_playback(*id);
-            }
-            let playing = app.engine.is_playing() && app.audition == Audition::Recording(*id);
-            if widgets::click(ui, ("rec-open", *id), open).clicked() {
-                app.reveal(path);
-            }
-            if widgets::click(ui, ("rec-del", *id), delete).clicked() {
-                app.confirm = Some(Confirm::DeleteRecording(*id));
-            }
-            pill(ui, play, if playing { "Pause" } else { "Play" });
-            pill(ui, open, "Folder");
-            pill(ui, delete, "Delete");
-        }
-    });
 }
 
-fn sessions(app: &mut GainApp, ui: &mut Ui, mut rect: Rect) {
-    widgets::card(ui.painter(), rect.shrink(12.0), 14, theme::PANEL);
-    rect = rect.shrink(28.0);
-    page_title(ui, &mut rect, "Sessions", "Close a tab to hide a session. Delete removes the session and its files.");
-    let add = Rect::from_min_size(pos2(rect.right() - 140.0, rect.top() - 52.0), vec2(132.0, 32.0));
-    if widgets::click(ui, "new-session", add).clicked() {
-        app.add_project();
-    }
-    ui.painter().rect_filled(add, CornerRadius::same(8), theme::accent(app.settings.accent));
-    widgets::text(ui, add.center(), Align2::CENTER_CENTER, "New session", 13.0, true, Color32::WHITE);
+fn skeleton_recording(time: f64) -> impl IntoElement {
+    let fill = theme::skeleton(time);
+    div()
+        .mb_2()
+        .p_3()
+        .rounded_lg()
+        .bg(rgb(theme::ROW))
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(
+            div()
+                .w(px(36.0))
+                .h(px(36.0))
+                .rounded_full()
+                .bg(rgb(fill)),
+        )
+        .child(
+            div()
+                .w(px(180.0))
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().h(px(12.0)).w(px(120.0)).rounded_md().bg(rgb(fill)))
+                .child(div().h(px(8.0)).w(px(88.0)).rounded_md().bg(rgb(fill))),
+        )
+        .child(
+            div()
+                .flex_1()
+                .h(px(48.0))
+                .rounded_md()
+                .bg(rgb(fill)),
+        )
+}
 
-    let shown = app.tab_open();
-    let active = app.active;
-    let cards: Vec<(usize, String, usize, f32)> = app
+fn sessions(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl IntoElement {
+    let cards: Vec<_> = studio
+        .app
         .projects
         .iter()
         .enumerate()
         .map(|(i, project)| (i, project.name.clone(), project.tracks.len(), project.total_seconds()))
         .collect();
-    for (index, name, count, seconds) in cards {
-        let card = Rect::from_min_size(pos2(rect.left(), rect.top()), vec2(rect.width(), 72.0));
-        rect.min.y += 80.0;
-        let fill = if shown && index == active {
-            Color32::from_rgb(34, 30, 56)
-        } else {
-            Color32::from_rgb(8, 14, 22)
-        };
-        ui.painter().rect_filled(card, CornerRadius::same(10), fill);
-        widgets::text(ui, card.left_center() + vec2(18.0, -10.0), Align2::LEFT_CENTER, &name, 16.0, true, theme::TEXT);
-        widgets::text(
-            ui,
-            card.left_center() + vec2(18.0, 12.0),
-            Align2::LEFT_CENTER,
-            format!("{count} tracks · {}", fmt_mmss(seconds)),
-            12.5,
-            false,
-            theme::MUTED,
-        );
-        let rename = Rect::from_center_size(pos2(card.right() - 78.0, card.center().y), vec2(36.0, 36.0));
-        let delete = Rect::from_center_size(pos2(card.right() - 36.0, card.center().y), vec2(36.0, 36.0));
-        let card_hit = widgets::click(ui, ("sess-card", index), card);
-        let rename_hit = widgets::click(ui, ("sess-rename", index), rename);
-        let delete_hit = widgets::click(ui, ("sess-del", index), delete);
-        if rename_hit.clicked() {
-            app.begin_rename_project(index);
-        } else if delete_hit.clicked() {
-            app.delete_project(index);
-        } else if card_hit.clicked() {
-            app.open_session(index);
-            if app.active == index {
-                app.nav = Nav::Tracks;
+    card()
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .child(div().text_2xl().child("Sessions"))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(theme::MUTED))
+                                .child("Close a tab to hide a session. Delete removes the session and its files."),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("new-session")
+                        .px_3()
+                        .py_1()
+                        .rounded_md()
+                        .bg(rgb(accent))
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .cursor_pointer()
+                        .on_click(cx.listener(|studio, _, _, cx| {
+                            studio.app.add_project();
+                            cx.notify();
+                        }))
+                        .child(icon(icons::PLUS, 14.0, theme::TEXT))
+                        .child("New session"),
+                ),
+        )
+        .children(cards.into_iter().map(|(index, name, count, seconds)| {
+            div()
+                .id(SharedString::from(format!("session-{index}")))
+                .mt_2()
+                .p_3()
+                .rounded_lg()
+                .bg(rgb(if studio.app.tab_open() && studio.app.active == index {
+                    theme::SELECTED
+                } else {
+                    theme::ROW
+                }))
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .justify_between()
+                .on_click(cx.listener(move |studio, _, _, cx| {
+                    studio.app.open_session(index);
+                    studio.app.nav = Nav::Tracks;
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .child(div().child(name))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(theme::MUTED))
+                                .child(format!("{count} tracks · {}", fmt_mmss(seconds))),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("sess-rename-{index}")))
+                                .w(px(36.0))
+                                .h(px(36.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |studio, _, _, cx| {
+                                    cx.stop_propagation();
+                                    studio.app.begin_rename_project(index);
+                                    cx.notify();
+                                }))
+                                .child(icon(icons::PENCIL, 16.0, theme::MUTED)),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("sess-del-{index}")))
+                                .w(px(36.0))
+                                .h(px(36.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |studio, _, _, cx| {
+                                    cx.stop_propagation();
+                                    studio.app.delete_project(index);
+                                    cx.notify();
+                                }))
+                                .child(icon(icons::TRASH, 16.0, theme::MUTED)),
+                        ),
+                )
+        }))
+}
+
+fn effects(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl IntoElement {
+    card()
+        .child(div().text_2xl().child("Effects"))
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(theme::MUTED))
+                .child("Monitor and playback levels. Playback ducks while a take is recording."),
+        )
+        .child(slider_row(
+            "Monitor",
+            "How loud you hear the input while recording.",
+            studio.app.settings.monitor_gain,
+            0.0,
+            1.5,
+            format!("{:.0}%", studio.app.settings.monitor_gain * 100.0),
+            accent,
+            cx,
+            |studio, value| studio.app.settings.monitor_gain = value,
+        ))
+        .child(slider_row(
+            "Playback",
+            "Level of tracks and the session.",
+            studio.app.settings.playback_gain,
+            0.0,
+            1.5,
+            format!("{:.0}%", studio.app.settings.playback_gain * 100.0),
+            accent,
+            cx,
+            |studio, value| studio.app.settings.playback_gain = value,
+        ))
+        .child(slider_row(
+            "High-pass",
+            "Cuts rumble on the way to the speakers.",
+            studio.app.settings.highpass_hz,
+            20.0,
+            200.0,
+            format!("{:.0} Hz", studio.app.settings.highpass_hz),
+            accent,
+            cx,
+            |studio, value| studio.app.settings.highpass_hz = value,
+        ))
+        .child(slider_row(
+            "Compressor",
+            "Tames peaks on the monitor and playback.",
+            studio.app.settings.compressor,
+            0.0,
+            1.0,
+            format!("{:.0}%", studio.app.settings.compressor * 100.0),
+            accent,
+            cx,
+            |studio, value| studio.app.settings.compressor = value,
+        ))
+}
+
+fn settings(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl IntoElement {
+    card()
+        .child(div().text_2xl().child("Settings"))
+        .child(
+            div()
+                .mt_3()
+                .flex_1()
+                .min_h(px(0.0))
+                .flex()
+                .gap_4()
+                .child(
+                    div()
+                        .w(px(180.0))
+                        .flex_shrink_0()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(settings_nav("General", SettingsTab::General, studio, accent, cx))
+                        .child(settings_nav("Hotkeys", SettingsTab::Hotkeys, studio, accent, cx)),
+                )
+                .child(
+                    div()
+                        .id("settings-body")
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .overflow_y_scroll()
+                        .child(if studio.app.settings_tab == SettingsTab::Hotkeys {
+                            hotkeys(studio, accent, cx).into_any_element()
+                        } else {
+                            general_settings(studio, accent, cx).into_any_element()
+                        }),
+                ),
+        )
+}
+
+fn settings_nav(
+    label: &'static str,
+    tab: SettingsTab,
+    studio: &Studio,
+    accent: u32,
+    cx: &mut Context<Studio>,
+) -> impl IntoElement {
+    let active = studio.app.settings_tab == tab;
+    div()
+        .id(label)
+        .h(px(40.0))
+        .px_3()
+        .rounded_lg()
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .when(active, |el| {
+            el.bg(rgb(theme::SELECTED))
+                .font_weight(FontWeight::BOLD)
+                .border_l_2()
+                .border_color(rgb(accent))
+        })
+        .when(!active, |el| el.hover(|style| style.bg(rgb(theme::HOVER))))
+        .text_color(rgb(if active { theme::TEXT } else { theme::MUTED }))
+        .on_click(cx.listener(move |studio, _, _, cx| {
+            studio.app.settings_tab = tab;
+            if tab != SettingsTab::Hotkeys {
+                studio.app.capturing_hotkey = None;
             }
-        }
-        widgets::pencil(ui, rename, if rename_hit.hovered() { theme::TEXT } else { theme::MUTED });
-        widgets::icon(
-            ui,
-            delete.center(),
-            egui_phosphor::regular::TRASH,
-            16.0,
-            if delete_hit.hovered() { theme::RED } else { theme::MUTED },
-        );
-    }
+            cx.notify();
+        }))
+        .child(label)
 }
 
-fn effects(app: &mut GainApp, ui: &mut Ui, mut rect: Rect) {
-    widgets::card(ui.painter(), rect.shrink(12.0), 14, theme::PANEL);
-    rect = rect.shrink(28.0);
-    page_title(
-        ui,
-        &mut rect,
-        "Effects",
-        "Monitor and playback levels. Playback ducks while a take is recording.",
-    );
-    let accent = theme::accent(app.settings.accent);
-    let mut monitor = app.settings.monitor_gain;
-    let mut playback = app.settings.playback_gain;
-    let mut highpass = app.settings.highpass_hz;
-    let mut compress = app.settings.compressor;
-    let monitor_label = format!("{:.0}%", monitor * 100.0);
-    let playback_label = format!("{:.0}%", playback * 100.0);
-    let highpass_label = format!("{highpass:.0} Hz");
-    let compress_label = format!("{:.0}%", compress * 100.0);
-    slider_row(ui, &mut rect, "Monitor", "How loud you hear the input while recording.", &mut monitor, 0.0, 1.5, &monitor_label, "fx-mon", accent);
-    slider_row(ui, &mut rect, "Playback", "Level of tracks and the session.", &mut playback, 0.0, 1.5, &playback_label, "fx-play", accent);
-    slider_row(ui, &mut rect, "High-pass", "Cuts rumble on the way to the speakers.", &mut highpass, 20.0, 200.0, &highpass_label, "fx-hp", accent);
-    slider_row(ui, &mut rect, "Compressor", "Tames peaks on the monitor and playback.", &mut compress, 0.0, 1.0, &compress_label, "fx-comp", accent);
-    if (monitor - app.settings.monitor_gain).abs() > f32::EPSILON
-        || (playback - app.settings.playback_gain).abs() > f32::EPSILON
-        || (highpass - app.settings.highpass_hz).abs() > f32::EPSILON
-        || (compress - app.settings.compressor).abs() > f32::EPSILON
-    {
-        app.settings.monitor_gain = monitor;
-        app.settings.playback_gain = playback;
-        app.settings.highpass_hz = highpass;
-        app.settings.compressor = compress;
-        app.dirty = true;
-    }
+fn general_settings(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl IntoElement {
+    let hue = theme::rgb_hue(studio.app.settings.accent);
+    div()
+        .flex()
+        .flex_col()
+        .child(div().child("Accent"))
+        .child(div().flex().gap_2().mt_2().children(theme::PRESETS.iter().map(|(name, rgb_accent)| {
+            let value = *rgb_accent;
+            div()
+                .id(*name)
+                .w(px(28.0))
+                .h(px(28.0))
+                .rounded_full()
+                .bg(rgb(theme::accent_u32(value)))
+                .cursor_pointer()
+                .on_click(cx.listener(move |studio, _, _, cx| {
+                    studio.app.set_accent(value);
+                    cx.notify();
+                }))
+                .when(studio.app.settings.accent == value, |el| {
+                    el.border_2().border_color(rgb(0xffffff))
+                })
+        })))
+        .child(div().mt_3().w(px(420.0)).child(paint::slider(
+            hue,
+            0.0,
+            1.0,
+            accent,
+            super::bind(cx, |studio, value| {
+                studio.app.set_accent(theme::hsv_to_rgb(value, 0.55, 0.72));
+            }),
+        )))
+        .child(slider_row(
+            "Minimum song",
+            "Shorter bursts are dropped unless they are the only thing in the take.",
+            studio.app.settings.min_song_secs,
+            3.0,
+            30.0,
+            format!("{:.0} s", studio.app.settings.min_song_secs),
+            accent,
+            cx,
+            |studio, value| studio.app.settings.min_song_secs = value,
+        ))
+        .child(slider_row(
+            "Gap between songs",
+            "A stop shorter than this stays in the song.",
+            studio.app.settings.gap_secs.max(5.0),
+            5.0,
+            12.0,
+            format!("{:.1} s", studio.app.settings.gap_secs.max(5.0)),
+            accent,
+            cx,
+            |studio, value| studio.app.settings.gap_secs = value,
+        ))
+        .child(
+            div()
+                .mt_3()
+                .text_sm()
+                .text_color(rgb(theme::MUTED))
+                .child(studio.app.data_dir.display().to_string()),
+        )
+        .child(
+            div()
+                .id("open-data")
+                .mt_2()
+                .flex()
+                .items_center()
+                .gap_2()
+                .cursor_pointer()
+                .on_click(cx.listener(|studio, _, _, cx| {
+                    studio.app.reveal(&studio.app.data_dir);
+                    cx.notify();
+                }))
+                .child(icon(icons::FOLDER_OPEN, 16.0, theme::TEXT))
+                .child("Open folder"),
+        )
 }
 
-fn settings(app: &mut GainApp, ui: &mut Ui, mut rect: Rect) {
-    widgets::card(ui.painter(), rect.shrink(12.0), 14, theme::PANEL);
-    rect = rect.shrink(28.0);
-    page_title(ui, &mut rect, "Settings", "Accent, song detection, and where projects are stored.");
-    widgets::text(ui, rect.left_top(), Align2::LEFT_TOP, "Accent", 14.0, true, theme::TEXT);
-    let mut x = rect.left();
-    let y = rect.top() + 28.0;
-    for (i, (name, rgb)) in theme::PRESETS.iter().enumerate() {
-        let swatch = Rect::from_min_size(pos2(x, y), vec2(28.0, 28.0));
-        if widgets::click(ui, ("accent", i), swatch).clicked() {
-            app.set_accent(*rgb);
-        }
-        ui.painter().circle_filled(swatch.center(), 12.0, theme::accent(*rgb));
-        if app.settings.accent == *rgb {
-            ui.painter().circle_stroke(swatch.center(), 15.0, Stroke::new(1.5, Color32::WHITE));
-        }
-        widgets::text(ui, pos2(swatch.center().x, swatch.bottom() + 12.0), Align2::CENTER_TOP, *name, 10.0, false, theme::DIM);
-        x += 78.0;
-    }
-    rect.min.y = y + 52.0;
-    let mut hue = theme::rgb_hue(app.settings.accent);
-    let hue_rect = Rect::from_min_size(rect.left_top() + vec2(0.0, 8.0), vec2(rect.width().min(420.0), 22.0));
-    if widgets::slider(ui, "hue", hue_rect, &mut hue, 0.0, 1.0, theme::accent(app.settings.accent)) {
-        app.set_accent(theme::hsv_to_rgb(hue, 0.55, 0.72));
-    }
-    rect.min.y += 44.0;
-
-    let mut min_song = app.settings.min_song_secs;
-    let mut gap = app.settings.gap_secs.max(5.0);
-    let min_label = format!("{min_song:.0} s");
-    let gap_label = format!("{gap:.1} s");
-    let accent = theme::accent(app.settings.accent);
-    slider_row(ui, &mut rect, "Minimum song", "Shorter bursts are dropped unless they are the only thing in the take.", &mut min_song, 3.0, 30.0, &min_label, "min-song", accent);
-    slider_row(
-        ui,
-        &mut rect,
-        "Gap between songs",
-        "A stop shorter than this stays in the song. Songs played straight through stay one track.",
-        &mut gap,
-        5.0,
-        12.0,
-        &gap_label,
-        "gap",
-        accent,
-    );
-    if (min_song - app.settings.min_song_secs).abs() > 0.05 || (gap - app.settings.gap_secs).abs() > 0.05 {
-        app.settings.min_song_secs = min_song;
-        app.settings.gap_secs = gap;
-        app.dirty = true;
-    }
-
-    widgets::text(ui, rect.left_top(), Align2::LEFT_TOP, "Sessions folder", 14.0, true, theme::TEXT);
-    widgets::text(ui, rect.left_top() + vec2(0.0, 24.0), Align2::LEFT_TOP, app.data_dir.display().to_string(), 12.0, false, theme::MUTED);
-    let open = Rect::from_min_size(rect.left_top() + vec2(0.0, 48.0), vec2(110.0, 28.0));
-    if widgets::click(ui, "open-data", open).clicked() {
-        app.reveal(&app.data_dir);
-    }
-    pill(ui, open, "Open folder");
-}
-
-fn hotkeys(app: &mut GainApp, ui: &mut Ui, mut rect: Rect) {
-    widgets::card(ui.painter(), rect.shrink(12.0), 14, theme::PANEL);
-    rect = rect.shrink(28.0);
-    let subtitle = if app.capturing_hotkey.is_some() {
-        "Press the new key. Esc cancels."
-    } else {
-        "Click a shortcut, then press the new key. These work unless a text field is focused."
-    };
-    page_title(ui, &mut rect, "Hotkeys", subtitle);
-
-    if let Some(action) = app.capturing_hotkey {
-        let pressed = ui.input(|input| {
-            input.events.iter().find_map(|event| match event {
-                egui::Event::Key {
-                    key,
-                    pressed: true,
-                    repeat: false,
-                    modifiers,
-                    ..
-                } => Some((*key, *modifiers)),
-                _ => None,
+fn hotkeys(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl IntoElement {
+    div()
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(theme::MUTED))
+                .child(if studio.app.capturing_hotkey.is_some() {
+                    "Press the new key. Esc cancels."
+                } else {
+                    "Click a shortcut, then press the new key."
+                }),
+        )
+        .children({
+            let mut actions = HotkeyAction::ALL;
+            actions.sort_by_key(|action| action.label());
+            actions.into_iter().map(|action| {
+                let listening = studio.app.capturing_hotkey == Some(action);
+                let label = if listening {
+                    "Press a key".to_string()
+                } else {
+                    studio.app.settings.hotkeys.get(action).label()
+                };
+                div()
+                    .id(action.label())
+                    .mt_2()
+                    .p_2()
+                    .rounded_lg()
+                    .bg(rgb(theme::ROW))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(action.label())
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("hotkey-{}", action.label())))
+                            .px_2()
+                            .rounded_md()
+                            .bg(rgb(if listening { accent } else { 0x1c2432 }))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |studio, _, _, cx| {
+                                studio.app.capturing_hotkey =
+                                    if listening { None } else { Some(action) };
+                                cx.notify();
+                            }))
+                            .child(label),
+                    )
             })
-        });
-        if let Some((key, modifiers)) = pressed {
-            if key == egui::Key::Escape {
-                app.capturing_hotkey = None;
-            } else if let Some(hotkey) = crate::model::Hotkey::from_press(key, modifiers) {
-                app.assign_hotkey(action, hotkey);
-            }
-        }
-    }
+        })
+        .child(
+            div()
+                .id("reset-hotkeys")
+                .mt_3()
+                .cursor_pointer()
+                .on_click(cx.listener(|studio, _, _, cx| {
+                    studio.app.reset_hotkeys();
+                    cx.notify();
+                }))
+                .child("Reset hotkeys"),
+        )
+}
 
-    let accent = theme::accent(app.settings.accent);
-    for action in crate::model::HotkeyAction::ALL {
-        let row = Rect::from_min_size(pos2(rect.left(), rect.top()), vec2(rect.width().min(560.0), 44.0));
-        rect.min.y += 52.0;
-        ui.painter().rect_filled(row, CornerRadius::same(10), Color32::from_rgb(8, 14, 22));
-        let listening = app.capturing_hotkey == Some(action);
-        let key = if listening {
-            "Press a key".to_string()
-        } else {
-            app.settings.hotkeys.get(action).label()
-        };
-        let key_w = (key.len() as f32 * 8.0 + 28.0).clamp(88.0, 180.0);
-        let key_rect = Rect::from_min_size(row.left_center() + vec2(16.0, -14.0), vec2(key_w, 28.0));
-        if widgets::click(ui, ("hotkey", action.label()), key_rect).clicked() {
-            app.capturing_hotkey = if listening { None } else { Some(action) };
-        }
-        let fill = if listening { accent } else { Color32::from_rgb(28, 36, 50) };
-        ui.painter().rect_filled(key_rect, CornerRadius::same(8), fill);
-        let key_color = if listening { Color32::WHITE } else { theme::TEXT };
-        widgets::text(ui, key_rect.center(), Align2::CENTER_CENTER, key, 13.0, true, key_color);
-        widgets::text(
-            ui,
-            row.left_center() + vec2(key_w + 32.0, 0.0),
-            Align2::LEFT_CENTER,
-            action.label(),
-            14.0,
-            false,
-            theme::TEXT,
+fn slider_row(
+    title: &'static str,
+    hint: &'static str,
+    value: f32,
+    min: f32,
+    max: f32,
+    readout: String,
+    accent: u32,
+    cx: &mut Context<Studio>,
+    set: fn(&mut Studio, f32),
+) -> impl IntoElement {
+    div()
+        .mt_3()
+        .w_full()
+        .max_w(px(560.0))
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .gap_3()
+                .child(title)
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_sm()
+                        .text_color(rgb(theme::MUTED))
+                        .child(readout),
+                ),
+        )
+        .child(div().text_xs().text_color(rgb(theme::DIM)).child(hint))
+        .child(paint::slider(value, min, max, accent, super::bind(cx, move |studio, value| {
+            set(studio, value);
+            studio.app.dirty = true;
+        })))
+}
+
+fn icon_button(
+    id: SharedString,
+    glyph: &'static str,
+    color: u32,
+    cx: &mut Context<Studio>,
+    on_click: impl Fn(&mut Studio, &mut Context<Studio>) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .w(px(32.0))
+        .h(px(32.0))
+        .rounded_md()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::HOVER)))
+        .on_click(cx.listener(move |studio, _, _, cx| {
+            cx.stop_propagation();
+            on_click(studio, cx);
+        }))
+        .child(icon(glyph, 16.0, color))
+}
+
+pub fn overlays(
+    studio: &Studio,
+    accent: u32,
+    window: &Window,
+    cx: &mut Context<Studio>,
+) -> Vec<gpui::AnyElement> {
+    let mut layers = Vec::new();
+    if let Some(popup) = studio.app.popup {
+        layers.push(popup_layer(studio, popup, accent, window, cx).into_any_element());
+    }
+    if studio.app.rename.is_some() || studio.app.confirm.is_some() {
+        layers.push(modal(studio, accent, cx).into_any_element());
+    }
+    if let Some((message, _)) = &studio.app.toast {
+        layers.push(
+            div()
+                .absolute()
+                .bottom(px(150.0))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .px_4()
+                        .py_2()
+                        .rounded_lg()
+                        .bg(rgb(0x1c2432))
+                        .child(message.clone()),
+                )
+                .into_any_element(),
         );
     }
-
-    let reset = Rect::from_min_size(pos2(rect.left(), rect.top() + 8.0), vec2(132.0, 32.0));
-    if widgets::click(ui, "reset-hotkeys", reset).clicked() {
-        app.reset_hotkeys();
-    }
-    ui.painter().rect_stroke(reset, CornerRadius::same(8), Stroke::new(1.0, theme::STROKE), egui::StrokeKind::Inside);
-    widgets::text(ui, reset.center(), Align2::CENTER_CENTER, "Reset hotkeys", 13.0, false, theme::TEXT);
+    layers
 }
 
-fn slider_row(ui: &mut Ui, rect: &mut Rect, title: &str, hint: &str, value: &mut f32, min: f32, max: f32, readout: &str, id: &str, accent: Color32) {
-    widgets::text(ui, rect.left_top(), Align2::LEFT_TOP, title, 14.0, true, theme::TEXT);
-    widgets::text(ui, rect.right_top(), Align2::RIGHT_TOP, readout, 13.0, false, theme::MUTED);
-    widgets::text(ui, rect.left_top() + vec2(0.0, 20.0), Align2::LEFT_TOP, hint, 12.0, false, theme::DIM);
-    let bar = Rect::from_min_size(rect.left_top() + vec2(0.0, 42.0), vec2(rect.width().min(460.0), 22.0));
-    widgets::slider(ui, id, bar, value, min, max, accent);
-    rect.min.y += 78.0;
-}
-
-fn pill(ui: &Ui, rect: Rect, label: &str) {
-    ui.painter().rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, theme::STROKE), egui::StrokeKind::Inside);
-    widgets::text(ui, rect.center(), Align2::CENTER_CENTER, label, 12.0, false, theme::TEXT);
-}
-
-pub fn overlay(app: &mut GainApp, ui: &mut Ui) {
-    let full = ui.max_rect();
-    if app.confirm.is_some() || app.rename.is_some() {
-        let blocker = ui.interact(full, egui::Id::new("modal-blocker"), egui::Sense::click());
-        ui.painter().rect_filled(full, CornerRadius::same(0), Color32::from_black_alpha(150));
-        if app.rename.is_some() {
-            rename_card(app, ui, full);
-        } else if app.confirm.is_some() {
-            confirm_card(app, ui, full);
+fn popup_layer(
+    studio: &Studio,
+    popup: Popup,
+    accent: u32,
+    window: &Window,
+    cx: &mut Context<Studio>,
+) -> impl IntoElement {
+    let labels: Vec<String> = match popup {
+        Popup::Input => {
+            let mut labels = vec!["System default".into()];
+            labels.extend(studio.app.inputs.clone());
+            labels
         }
-        if blocker.clicked() && app.confirm.is_none() && app.rename.is_some() {
-            app.rename = None;
+        Popup::Output => {
+            let mut labels = vec!["System default".into()];
+            labels.extend(studio.app.outputs.clone());
+            labels
         }
-    }
-    if let Some((message, _)) = app.toast.clone() {
-        let width = (message.len() as f32 * 7.2).clamp(220.0, 560.0);
-        let toast = Rect::from_center_size(pos2(full.center().x, full.bottom() - 150.0), vec2(width, 40.0));
-        ui.painter().rect_filled(toast, CornerRadius::same(10), Color32::from_rgb(28, 36, 50));
-        ui.painter().rect_stroke(toast, CornerRadius::same(10), Stroke::new(1.0, theme::STROKE), egui::StrokeKind::Inside);
-        widgets::text(ui, toast.center(), Align2::CENTER_CENTER, message, 13.0, false, theme::TEXT);
-    }
-}
-
-pub fn track_menu(app: &mut GainApp, ui: &mut Ui) {
-    let Some(Popup::Track(id)) = app.popup else {
-        return;
+        Popup::Buffer => vec![
+            "64 samples".into(),
+            "128 samples".into(),
+            "256 samples".into(),
+            "512 samples".into(),
+            "1024 samples".into(),
+            "2048 samples".into(),
+        ],
+        Popup::Project => vec![
+            "Show session".into(),
+            "Rename project".into(),
+            "Open folder".into(),
+            "Export all tracks".into(),
+        ],
+        Popup::Track(_) => vec!["Edit".into(), "Rename".into(), "Export WAV".into(), "Delete".into()],
     };
-    let Some(pos) = app.popup_pos else {
-        return;
-    };
-    let Some((name, subtitle)) = app.project().track(id).map(|track| (track.name.clone(), track.subtitle.clone())) else {
-        app.popup = None;
-        app.popup_pos = None;
-        return;
-    };
-    let items = [
-        (egui_phosphor::regular::SLIDERS, "Edit", theme::TEXT),
-        (egui_phosphor::regular::PENCIL_SIMPLE, "Rename", theme::TEXT),
-        (egui_phosphor::regular::WAVEFORM, "Export WAV", theme::TEXT),
-        (egui_phosphor::regular::TRASH, "Delete", theme::RED),
+    let track_icons = [
+        (icons::SLIDERS, theme::TEXT),
+        (icons::PENCIL, theme::TEXT),
+        (icons::WAVEFORM, theme::TEXT),
+        (icons::TRASH, theme::RED),
     ];
-    let size = vec2(188.0, items.len() as f32 * 34.0 + 12.0);
-    let bounds = ui.max_rect().shrink(8.0);
-    let origin = pos2(
-        pos.x.min(bounds.right() - size.x).max(bounds.left()),
-        pos.y.min(bounds.bottom() - size.y).max(bounds.top()),
-    );
-    let panel = Rect::from_min_size(origin, size);
-    let _swallow = ui.interact(panel, egui::Id::new("track-menu"), egui::Sense::click());
-    ui.painter().rect_filled(panel, CornerRadius::same(10), Color32::from_rgb(22, 30, 44));
-    ui.painter().rect_stroke(panel, CornerRadius::same(10), Stroke::new(1.0, theme::STROKE), egui::StrokeKind::Inside);
-    let mut chosen = None;
-    for (index, (icon, label, color)) in items.iter().enumerate() {
-        let row = Rect::from_min_size(panel.min + vec2(6.0, 6.0 + index as f32 * 34.0), vec2(panel.width() - 12.0, 32.0));
-        let response = ui.interact(row, egui::Id::new(("track-menu-item", id, index)), egui::Sense::click());
-        if response.hovered() {
-            ui.painter().rect_filled(row, CornerRadius::same(6), Color32::from_rgb(36, 46, 64));
-        }
-        widgets::icon(ui, row.left_center() + vec2(16.0, 0.0), icon, 16.0, *color);
-        widgets::text(ui, row.left_center() + vec2(34.0, 0.0), Align2::LEFT_CENTER, label, 13.0, false, *color);
-        widgets::hand(ui, &response);
-        if response.clicked() {
-            chosen = Some(index);
-        }
-    }
-    if let Some(index) = chosen {
-        app.popup = None;
-        app.popup_pos = None;
-        match index {
-            0 => app.show_edit(id),
-            1 => {
-                app.rename = Some(Rename {
-                    target: RenameTarget::Track(id),
-                    name,
-                    subtitle,
-                });
-            }
-            2 => app.export_track(id),
-            _ => app.confirm = Some(Confirm::DeleteTrack(id)),
-        }
-        return;
-    }
-    let click = ui.input(|input| {
-        let pressed = input.pointer.primary_clicked() || input.pointer.secondary_clicked();
-        pressed.then(|| input.pointer.interact_pos()).flatten()
-    });
-    if let Some(at) = click {
-        if !app.popup_just_opened && !panel.contains(at) {
-            app.popup = None;
-            app.popup_pos = None;
-        }
+    let selected = selected_popup_index(studio, popup);
+    let track_menu = matches!(popup, Popup::Track(_));
+    let above = matches!(popup, Popup::Input | Popup::Output | Popup::Buffer);
+    let (x, y) = studio.app.popup_pos.unwrap_or((24.0, 80.0));
+    let longest = labels.iter().map(|label| label.chars().count()).max().unwrap_or(16);
+    let width = if track_menu {
+        200.0
+    } else {
+        (longest as f32 * 8.2 + 40.0).clamp(240.0, 560.0)
+    };
+    let row_h = if track_menu { 32.0 } else { 30.0 };
+    let height = (labels.len() as f32 * row_h + 12.0).min(280.0);
+    let view = window.viewport_size();
+    let mut menu = anchored().snap_to_window_with_margin(px(8.0));
+    menu = if track_menu {
+        menu.position(point(px(x), px(y))).anchor(Anchor::TopLeft)
+    } else if above {
+        let strip_top = view.height.as_f32() - 128.0 - 8.0;
+        menu.position(point(px(x.min(view.width.as_f32() - width - 8.0).max(8.0)), px(strip_top)))
+            .anchor(Anchor::BottomLeft)
+    } else {
+        menu.position(point(px(x), px(y + 10.0))).anchor(Anchor::TopLeft)
+    };
+    let panel = div()
+        .id("popup")
+        .w(px(width))
+        .max_h(px(height))
+        .p_1()
+        .rounded_lg()
+        .bg(rgb(0x16202c))
+        .border_1()
+        .border_color(rgb(theme::STROKE))
+        .overflow_y_scroll()
+        .occlude()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|_, _, _, cx| {
+                cx.stop_propagation();
+            }),
+        )
+        .children(labels.into_iter().enumerate().map(|(index, label)| {
+            let chosen = selected == Some(index);
+            let (glyph, color) = if track_menu {
+                track_icons[index.min(3)]
+            } else if chosen {
+                ("", accent)
+            } else {
+                ("", theme::TEXT)
+            };
+            div()
+                .id(SharedString::from(format!("popup-{index}")))
+                .h(px(row_h))
+                .px_2()
+                .rounded_md()
+                .flex()
+                .items_center()
+                .gap_2()
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(0x243046)))
+                .text_color(rgb(color))
+                .on_click(cx.listener(move |studio, _, window, cx| {
+                    apply_popup(studio, popup, index, window, cx);
+                    cx.notify();
+                }))
+                .when(track_menu, |el| el.child(icon(glyph, 16.0, color)))
+                .child(div().flex_1().min_w(px(0.0)).truncate().child(label))
+        }));
+    div()
+        .id("popup-layer")
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .occlude()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|studio, _, _, cx| {
+                studio.app.close_popup();
+                cx.notify();
+            }),
+        )
+        .child(deferred(menu.child(panel)).with_priority(1))
+}
+
+fn selected_popup_index(studio: &Studio, popup: Popup) -> Option<usize> {
+    match popup {
+        Popup::Input => Some(device_index(
+            &studio.app.inputs,
+            &studio.app.settings.input_device,
+        )),
+        Popup::Output => Some(device_index(
+            &studio.app.outputs,
+            &studio.app.settings.output_device,
+        )),
+        Popup::Buffer => Some(match studio.app.settings.buffer_size {
+            64 => 0,
+            128 => 1,
+            256 => 2,
+            512 => 3,
+            1024 => 4,
+            2048 => 5,
+            _ => 2,
+        }),
+        _ => None,
     }
 }
 
-fn confirm_card(app: &mut GainApp, ui: &mut Ui, full: Rect) {
-    let card = Rect::from_center_size(full.center(), vec2(380.0, 160.0));
-    let _swallow = ui.interact(card, egui::Id::new("confirm-card"), egui::Sense::click());
-    widgets::card(ui.painter(), card, 14, theme::PANEL_HI);
-    let message = match app.confirm {
+fn device_index(devices: &[String], current: &str) -> usize {
+    if current.is_empty() {
+        0
+    } else {
+        devices
+            .iter()
+            .position(|device| device == current)
+            .map(|index| index + 1)
+            .unwrap_or(0)
+    }
+}
+
+fn apply_popup(
+    studio: &mut Studio,
+    popup: Popup,
+    index: usize,
+    window: &Window,
+    cx: &mut Context<Studio>,
+) {
+    match popup {
+        Popup::Input => {
+            let name = if index == 0 {
+                String::new()
+            } else {
+                studio.app.inputs.get(index - 1).cloned().unwrap_or_default()
+            };
+            studio.app.choose_input(name);
+        }
+        Popup::Output => {
+            let name = if index == 0 {
+                String::new()
+            } else {
+                studio.app.outputs.get(index - 1).cloned().unwrap_or_default()
+            };
+            studio.app.choose_output(name);
+        }
+        Popup::Buffer => {
+            let size = [64, 128, 256, 512, 1024, 2048][index.min(5)];
+            studio.app.set_buffer(size);
+        }
+        Popup::Project => match index {
+            0 => studio.app.show_session(),
+            1 => studio.app.begin_rename_project(studio.app.active),
+            2 => studio.app.reveal(&studio.app.data_dir),
+            _ => studio.app.export_all_tracks(),
+        },
+        Popup::Track(id) => match index {
+            0 => studio.app.show_edit(id),
+            1 => studio.app.begin_rename_track(id),
+            2 => studio.prompt_export_track(window, id, cx),
+            _ => studio.app.confirm = Some(Confirm::DeleteTrack(id)),
+        },
+    }
+    studio.app.close_popup();
+}
+
+fn modal(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl IntoElement {
+    if let Some(rename) = &studio.app.rename {
+        let track = matches!(rename.target, crate::app::RenameTarget::Track(_));
+        let name = rename.name.clone();
+        let subtitle = rename.subtitle.clone();
+        let edit_subtitle = rename.edit_subtitle;
+        return div()
+            .id("rename-modal")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui::rgba(0x00000096))
+            .child(
+                div()
+                    .w(px(420.0))
+                    .p_4()
+                    .rounded_xl()
+                    .bg(rgb(theme::PANEL_HI))
+                    .border_1()
+                    .border_color(rgb(theme::STROKE))
+                    .child(
+                        div()
+                            .text_lg()
+                            .child(if track { "Rename track" } else { "Rename project" }),
+                    )
+                    .child(rename_field("rename-name", &name, !edit_subtitle, accent, cx, false))
+                    .when(track, |el| {
+                        el.child(rename_field(
+                            "rename-subtitle",
+                            &subtitle,
+                            edit_subtitle,
+                            accent,
+                            cx,
+                            true,
+                        ))
+                    })
+                    .child(modal_actions(true, accent, cx)),
+            )
+            .into_any_element();
+    }
+    let message = match studio.app.confirm {
         Some(Confirm::DeleteProject(_)) => "Delete this project and its files?",
         Some(Confirm::DeleteTrack(_)) => "Remove this track from the project?",
         Some(Confirm::DeleteRecording(_)) => "Delete this recording and the tracks cut from it?",
         None => "",
     };
-    widgets::text(ui, card.center() + vec2(0.0, -28.0), Align2::CENTER_CENTER, message, 14.0, false, theme::TEXT);
-    let cancel = Rect::from_center_size(card.center() + vec2(-70.0, 28.0), vec2(100.0, 32.0));
-    let ok = Rect::from_center_size(card.center() + vec2(70.0, 28.0), vec2(100.0, 32.0));
-    if widgets::click(ui, "confirm-no", cancel).clicked() {
-        app.confirm = None;
-    }
-    if widgets::click(ui, "confirm-yes", ok).clicked() {
-        app.confirm_pending();
-    }
-    pill(ui, cancel, "Cancel");
-    ui.painter().rect_filled(ok, CornerRadius::same(8), theme::RED);
-    widgets::text(ui, ok.center(), Align2::CENTER_CENTER, "Delete", 13.0, true, Color32::WHITE);
+    div()
+        .id("confirm-modal")
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(gpui::rgba(0x00000096))
+        .child(
+            div()
+                .w(px(380.0))
+                .p_4()
+                .rounded_xl()
+                .bg(rgb(theme::PANEL_HI))
+                .border_1()
+                .border_color(rgb(theme::STROKE))
+                .child(div().w_full().text_center().child(message))
+                .child(modal_actions(false, accent, cx)),
+        )
+        .into_any_element()
 }
 
-fn rename_card(app: &mut GainApp, ui: &mut Ui, full: Rect) {
-    let card = Rect::from_center_size(full.center(), vec2(420.0, 210.0));
-    let _swallow = ui.interact(card, egui::Id::new("rename-card"), egui::Sense::click());
-    widgets::card(ui.painter(), card, 14, theme::PANEL_HI);
-    let track = matches!(app.rename.as_ref().map(|r| r.target), Some(RenameTarget::Track(_)));
-    widgets::text(ui, card.left_top() + vec2(20.0, 28.0), Align2::LEFT_CENTER, if track { "Rename track" } else { "Rename project" }, 16.0, true, theme::TEXT);
-    let accent = theme::accent(app.settings.accent);
-    if let Some(rename) = app.rename.as_mut() {
-        let name_rect = Rect::from_min_size(card.left_top() + vec2(20.0, 52.0), vec2(card.width() - 40.0, 34.0));
-        let mut name_ui = ui.new_child(UiBuilder::new().max_rect(name_rect).id_salt("rename-name"));
-        TextEdit::singleline(&mut rename.name)
-            .desired_width(name_rect.width())
-            .margin(Margin::symmetric(8, 8))
-            .show(&mut name_ui);
-        if track {
-            let sub_rect = Rect::from_min_size(card.left_top() + vec2(20.0, 96.0), vec2(card.width() - 40.0, 34.0));
-            let mut sub_ui = ui.new_child(UiBuilder::new().max_rect(sub_rect).id_salt("rename-sub"));
-            TextEdit::singleline(&mut rename.subtitle)
-                .desired_width(sub_rect.width())
-                .hint_text("Instrument - player")
-                .margin(Margin::symmetric(8, 8))
-                .show(&mut sub_ui);
-        }
-    }
-    let cancel = Rect::from_min_size(pos2(card.right() - 210.0, card.bottom() - 48.0), vec2(90.0, 30.0));
-    let save = Rect::from_min_size(pos2(card.right() - 110.0, card.bottom() - 48.0), vec2(90.0, 30.0));
-    let cancel_hit = widgets::click(ui, "rename-cancel", cancel);
-    let save_hit = widgets::click(ui, "rename-save", save);
-    pill(ui, cancel, "Cancel");
-    ui.painter().rect_filled(save, CornerRadius::same(8), accent);
-    widgets::text(ui, save.center(), Align2::CENTER_CENTER, "Save", 13.0, true, Color32::WHITE);
-    if cancel_hit.clicked() {
-        app.rename = None;
-    } else if save_hit.clicked() {
-        app.commit_rename();
-    }
-}
-
-pub fn popup(app: &mut GainApp, ui: &mut Ui, anchor: Rect, above: bool) {
-    let Some(kind) = app.popup else {
-        return;
-    };
-    let accent = theme::accent(app.settings.accent);
-    let (labels, selected) = match kind {
-        Popup::Input => menu_devices(&app.inputs, &app.input_name),
-        Popup::Output => menu_devices(&app.outputs, &app.output_name),
-        Popup::Buffer => (
-            vec!["64 samples", "128 samples", "256 samples", "512 samples", "1024 samples", "2048 samples"]
-                .into_iter()
-                .map(str::to_string)
-                .collect(),
-            match app.settings.buffer_size {
-                64 => 0,
-                128 => 1,
-                256 => 2,
-                512 => 3,
-                1024 => 4,
-                2048 => 5,
-                _ => 2,
-            },
-        ),
-        Popup::Add => (
-            vec!["Import audio".into(), "Start recording".into()],
-            usize::MAX,
-        ),
-        Popup::Project => (
-            vec![
-                "Show session".into(),
-                "Rename project".into(),
-                "Open folder".into(),
-                "Export all tracks".into(),
-            ],
-            usize::MAX,
-        ),
-        Popup::Track(_) => (Vec::new(), usize::MAX),
-    };
-    let rows = labels.len().max(1);
-    let width = labels
-        .iter()
-        .map(|label| label.chars().count())
-        .max()
-        .unwrap_or(16) as f32
-        * 7.4
-        + 28.0;
-    let width = width.clamp(240.0, 460.0);
-    let height = (rows as f32 * 32.0 + 12.0).min(280.0);
-    let x = anchor.left().min(ui.max_rect().right() - width - 8.0).max(8.0);
-    let y = if above {
-        (anchor.top() - height - 8.0).max(8.0)
+fn rename_field(
+    id: &'static str,
+    value: &str,
+    focused: bool,
+    accent: u32,
+    cx: &mut Context<Studio>,
+    subtitle: bool,
+) -> impl IntoElement {
+    let hint = subtitle && value.is_empty();
+    let shown = if hint && !focused {
+        "Instrument - player".to_string()
+    } else if focused {
+        format!("{value}|")
     } else {
-        anchor.bottom() + 6.0
+        value.to_string()
     };
-    let panel = Rect::from_min_size(pos2(x, y), vec2(width, height));
-    let _swallow = ui.interact(panel, egui::Id::new("popup-panel"), egui::Sense::click());
-    ui.painter().rect_filled(panel, CornerRadius::same(10), Color32::from_rgb(22, 30, 44));
-    ui.painter().rect_stroke(panel, CornerRadius::same(10), Stroke::new(1.0, theme::STROKE), egui::StrokeKind::Inside);
-    let mut child = ui.new_child(UiBuilder::new().max_rect(panel.shrink(6.0)).id_salt("popup-scroll"));
-    let mut chosen = None;
-    ScrollArea::vertical().auto_shrink([false, false]).show(&mut child, |ui| {
-        for (index, label) in labels.iter().enumerate() {
-            let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), egui::Sense::click());
-            if response.hovered() {
-                ui.painter().rect_filled(row, CornerRadius::same(6), Color32::from_rgb(36, 46, 64));
+    div()
+        .id(id)
+        .mt_3()
+        .h(px(34.0))
+        .px_2()
+        .rounded_md()
+        .bg(rgb(theme::ROW))
+        .border_1()
+        .border_color(rgb(if focused { accent } else { theme::STROKE }))
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .text_color(rgb(if hint && !focused {
+            theme::MUTED
+        } else {
+            theme::TEXT
+        }))
+        .on_click(cx.listener(move |studio, _, _, cx| {
+            if let Some(rename) = studio.app.rename.as_mut() {
+                rename.edit_subtitle = subtitle;
             }
-            let color = if index == selected { accent } else { theme::TEXT };
-            widgets::text(ui, row.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, label, 13.0, false, color);
-            widgets::hand(ui, &response);
-            if response.clicked() {
-                chosen = Some(index);
-            }
-        }
-    });
-    if let Some(index) = chosen {
-        apply_popup(app, kind, index, &labels);
-    }
-    let click = ui.input(|input| input.pointer.primary_clicked().then(|| input.pointer.interact_pos()).flatten());
-    if let Some(pos) = click {
-        if !app.popup_just_opened && !panel.contains(pos) && !anchor.contains(pos) {
-            app.popup = None;
-        }
-    }
+            cx.notify();
+        }))
+        .child(shown)
 }
 
-fn menu_devices(devices: &[String], current: &str) -> (Vec<String>, usize) {
-    let mut labels = vec!["System default".into()];
-    labels.extend(devices.iter().cloned());
-    let selected = devices
-        .iter()
-        .position(|name| name == current)
-        .map(|i| i + 1)
-        .unwrap_or(0);
-    (labels, selected)
-}
-
-fn apply_popup(app: &mut GainApp, kind: Popup, index: usize, labels: &[String]) {
-    app.popup = None;
-    match kind {
-        Popup::Input => {
-            let name = if index == 0 { String::new() } else { labels.get(index).cloned().unwrap_or_default() };
-            app.choose_input(name);
-        }
-        Popup::Output => {
-            let name = if index == 0 { String::new() } else { labels.get(index).cloned().unwrap_or_default() };
-            app.choose_output(name);
-        }
-        Popup::Buffer => {
-            let size = [64, 128, 256, 512, 1024, 2048][index.min(5)];
-            app.set_buffer(size);
-        }
-        Popup::Add => {
-            if index == 0 {
-                app.import_audio();
-            } else {
-                app.toggle_record();
-            }
-        }
-        Popup::Project => match index {
-            0 => app.show_session(),
-            1 => {
-                let name = app.project().name.clone();
-                app.rename = Some(Rename {
-                    target: RenameTarget::Project,
-                    name,
-                    subtitle: String::new(),
-                });
-            }
-            2 => {
-                let path = crate::persist::project_dir(&app.data_dir, &app.project().id);
-                app.reveal(&path);
-            }
-            _ => app.export_all_tracks(),
-        },
-        Popup::Track(_) => {}
-    }
+fn modal_actions(renaming: bool, accent: u32, cx: &mut Context<Studio>) -> impl IntoElement {
+    div()
+        .mt_4()
+        .flex()
+        .justify_end()
+        .gap_2()
+        .child(
+            div()
+                .id("modal-cancel")
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme::HOVER)))
+                .on_click(cx.listener(|studio, _, _, cx| {
+                    studio.app.confirm = None;
+                    studio.app.rename = None;
+                    cx.notify();
+                }))
+                .child("Cancel"),
+        )
+        .child(
+            div()
+                .id("modal-ok")
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .bg(rgb(if renaming { accent } else { theme::RED }))
+                .cursor_pointer()
+                .on_click(cx.listener(move |studio, _, _, cx| {
+                    if studio.app.rename.is_some() {
+                        studio.app.commit_rename();
+                    } else {
+                        studio.app.confirm_pending();
+                    }
+                    cx.notify();
+                }))
+                .child(if renaming { "Save" } else { "Delete" }),
+        )
 }

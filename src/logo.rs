@@ -3,9 +3,8 @@
 //! The mark is the Phosphor waveform already drawn beside GainForge. This
 //! rasterizes that same glyph in the accent color.
 
-use egui_phosphor::Variant;
-
 const GLYPH: u16 = 0xE802;
+const FONT: &[u8] = include_bytes!("../assets/Phosphor.ttf");
 
 pub fn waveform(accent: [u8; 3]) -> (Vec<u8>, u32, u32) {
     const SIZE: u32 = 64;
@@ -22,12 +21,11 @@ fn raster_phosphor(accent: [u8; 3], size: u32) -> Option<Vec<u8>> {
 
     use windows::Win32::Graphics::Gdi::{AddFontMemResourceEx, RemoveFontMemResourceEx};
 
-    let bytes = Variant::Regular.font_bytes();
     let count = 0u32;
     let font_res = unsafe {
         AddFontMemResourceEx(
-            bytes.as_ptr() as *const c_void,
-            bytes.len() as u32,
+            FONT.as_ptr() as *const c_void,
+            FONT.len() as u32,
             None,
             &count,
         )

@@ -52,9 +52,12 @@ pub fn find_segments(
     let bridge = gap.max(5.0);
 
     let to_secs = |index: usize| index as f64 * hop as f64 / sample_rate as f64;
-    let mut merged = merge_runs(peaks, gate, bridge, sample_rate, hop);
+    // A click or a count-in spike must not glue two songs together. The gate
+    // still uses the raw peaks; only the stop detector looks at a short average.
+    let envelope = smooth_peaks(peaks, hop, sample_rate, 0.20);
+    let mut merged = merge_runs(&envelope, gate, bridge, sample_rate, hop);
     if merged.is_empty() {
-        merged = merge_runs(peaks, 0.02, bridge, sample_rate, hop);
+        merged = merge_runs(&envelope, 0.02, bridge, sample_rate, hop);
     }
     if merged.is_empty() {
         return Split::default();
@@ -73,6 +76,9 @@ pub fn find_segments(
             short.push((body_start, body_end));
         }
     }
+    // A rehearsal song is a few minutes. A body that ran past five minutes still
+    // has the band playing through shorter stops, so look again inside it.
+    bodies = split_long_bodies(peaks, &bodies, hop, sample_rate, min_song, gap, &mut skipped);
     if bodies.is_empty() {
         if let Some((start, end)) = short.iter().copied().max_by_key(|(s, e)| e - s) {
             if to_secs(end) - to_secs(start) >= 3.0 {
@@ -107,6 +113,125 @@ pub fn find_segments(
         songs.push((to_secs(padded_start), to_secs(padded_end)));
     }
     Split { songs, skipped }
+}
+
+fn smooth_peaks(peaks: &[f32], hop: usize, sample_rate: u32, seconds: f32) -> Vec<f32> {
+    if peaks.is_empty() || hop == 0 || sample_rate == 0 {
+        return peaks.to_vec();
+    }
+    let radius = ((seconds * sample_rate as f32) / hop as f32).round() as usize;
+    if radius == 0 {
+        return peaks.to_vec();
+    }
+    let mut out = vec![0.0f32; peaks.len()];
+    for i in 0..peaks.len() {
+        let from = i.saturating_sub(radius);
+        let to = (i + radius + 1).min(peaks.len());
+        let mut sum = 0.0f32;
+        for value in &peaks[from..to] {
+            sum += *value;
+        }
+        out[i] = sum / (to - from) as f32;
+    }
+    out
+}
+
+/// Split a body that is too long to be one song. The first pass only cuts when
+/// the room goes quiet for the full gap. Inside a long body, a shorter stop
+/// that drops well below that song's own level is enough.
+fn split_long_bodies(
+    peaks: &[f32],
+    bodies: &[(usize, usize)],
+    hop: usize,
+    sample_rate: u32,
+    min_song: f32,
+    gap: f32,
+    skipped: &mut usize,
+) -> Vec<(usize, usize)> {
+    if hop == 0 || sample_rate == 0 {
+        return bodies.to_vec();
+    }
+    let to_secs = |index: usize| index as f64 * hop as f64 / sample_rate as f64;
+    // Øving songs top out around five minutes. A longer body is several songs
+    // played with shorter stops than the first-pass gap.
+    let long_secs = 300.0f32;
+    let envelope = smooth_peaks(peaks, hop, sample_rate, 0.30);
+    let local_gap = (gap * 0.4).clamp(2.0, 3.0);
+    let spike_bins = ((0.35 * sample_rate as f64) / hop as f64).round() as usize;
+    let mut out = Vec::new();
+    for (start, end) in bodies.iter().copied() {
+        let dur = (to_secs(end) - to_secs(start)) as f32;
+        if dur < long_secs || end <= start + 2 || end > envelope.len() {
+            out.push((start, end));
+            continue;
+        }
+        let mut levels: Vec<f32> = envelope[start..end].to_vec();
+        levels.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let loud = levels[(levels.len() - 1) * 3 / 4].max(0.05);
+        let local_gate = (loud * 0.28).max(0.08);
+        let mut local = envelope[start..end].to_vec();
+        bridge_spikes(&mut local, local_gate, spike_bins.max(1));
+        let pieces = merge_runs(&local, local_gate, local_gap, sample_rate, hop);
+        let mut kept = Vec::new();
+        for (piece_start, piece_end) in pieces {
+            let abs_start = start + piece_start;
+            let abs_end = start + piece_end;
+            let (body_start, body_end) = trim_to_onset(peaks, abs_start, abs_end);
+            let piece_dur = (to_secs(body_end) - to_secs(body_start)) as f32;
+            if piece_dur >= min_song {
+                kept.push((body_start, body_end));
+            } else {
+                *skipped += 1;
+            }
+        }
+        // Count-ins and short false cuts stay with the song beside them.
+        let mut merged_pieces: Vec<(usize, usize)> = Vec::new();
+        for (piece_start, piece_end) in kept {
+            let piece_dur = (to_secs(piece_end) - to_secs(piece_start)) as f32;
+            if piece_dur < 40.0 {
+                if let Some(last) = merged_pieces.last_mut() {
+                    last.1 = piece_end;
+                    continue;
+                }
+            }
+            merged_pieces.push((piece_start, piece_end));
+        }
+        if merged_pieces.len() >= 2 {
+            if merged_pieces[0].1 > merged_pieces[0].0
+                && (to_secs(merged_pieces[0].1) - to_secs(merged_pieces[0].0)) < 40.0
+            {
+                let first = merged_pieces.remove(0);
+                merged_pieces[0].0 = first.0;
+            }
+            out.extend(merged_pieces);
+        } else {
+            out.push((start, end));
+        }
+    }
+    out
+}
+
+fn bridge_spikes(peaks: &mut [f32], gate: f32, max_bins: usize) {
+    let mut i = 0;
+    while i < peaks.len() {
+        if peaks[i] >= gate {
+            let start = i;
+            i += 1;
+            while i < peaks.len() && peaks[i] >= gate {
+                i += 1;
+            }
+            let short = i - start <= max_bins;
+            let quiet_before = start == 0 || peaks[start - 1] < gate;
+            let quiet_after = i == peaks.len() || peaks[i] < gate;
+            if short && quiet_before && quiet_after && start > 0 && i < peaks.len() {
+                for value in &mut peaks[start..i] {
+                    *value = gate * 0.5;
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
 }
 
 fn merge_runs(peaks: &[f32], gate: f32, gap: f32, sample_rate: u32, hop: usize) -> Vec<(usize, usize)> {
@@ -973,6 +1098,40 @@ mod tests {
         let (start, end) = split.songs[0];
         assert!(start > 3.4 && start < 4.0, "start {start}");
         assert!(end > 14.0 && end < 14.6, "end {end}");
+    }
+
+    #[test]
+    fn splits_a_long_take_when_stops_are_broken_by_short_spikes() {
+        // 0.1 s bins. A body longer than five minutes, with a 2.5 s stop that
+        // contains a short spike. The first pass leaves it glued; the long-song
+        // pass has to cut it.
+        let hop = 100usize;
+        let rate = 1000u32;
+        let mut peaks = vec![0.02f32; 4200];
+        for i in 20..2100 {
+            peaks[i] = 0.55;
+        }
+        for i in 2125..4100 {
+            peaks[i] = 0.52;
+        }
+        peaks[2110] = 0.40;
+        let split = find_segments(&peaks, hop, rate, 8.0, 5.0);
+        assert_eq!(split.songs.len(), 2, "{split:?}");
+    }
+
+    #[test]
+    fn keeps_a_short_stop_inside_a_normal_length_song() {
+        let hop = 100usize;
+        let rate = 1000u32;
+        let mut peaks = vec![0.02f32; 1800];
+        for i in 20..900 {
+            peaks[i] = 0.55;
+        }
+        for i in 925..1700 {
+            peaks[i] = 0.52;
+        }
+        let split = find_segments(&peaks, hop, rate, 8.0, 5.0);
+        assert_eq!(split.songs.len(), 1, "{split:?}");
     }
 
     #[test]

@@ -1,6 +1,5 @@
 //! Notification-area icon using the same waveform as the title bar.
 
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{
     CreateBitmap, CreateDIBSection, DeleteObject, GetDC, ReleaseDC, BITMAPINFO, BITMAPINFOHEADER,
@@ -16,8 +15,8 @@ pub struct TrayLogo {
 }
 
 impl TrayLogo {
-    pub fn install(frame: &eframe::Frame, rgba: &[u8], width: u32, height: u32) -> Option<Self> {
-        let hwnd = hwnd_of(frame)?;
+    pub fn install(hwnd: HWND, rgba: &[u8], width: u32, height: u32) -> Option<Self> {
+        let hwnd = hwnd;
         let icon = hicon(rgba, width, height)?;
         let mut data = blank(hwnd);
         data.uFlags = NIF_ICON | NIF_TIP;
@@ -53,14 +52,6 @@ impl Drop for TrayLogo {
         unsafe {
             let _ = Shell_NotifyIconW(NIM_DELETE, &data);
         }
-    }
-}
-
-fn hwnd_of(frame: &eframe::Frame) -> Option<HWND> {
-    let handle = frame.window_handle().ok()?;
-    match handle.as_raw() {
-        RawWindowHandle::Win32(window) => Some(HWND(window.hwnd.get() as *mut std::ffi::c_void)),
-        _ => None,
     }
 }
 

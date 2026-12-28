@@ -58,9 +58,18 @@ Stem separation is local DSP: attacks go to drums, low sustain to bass, centered
 - **Recordings** keeps every take, including the parts between songs.
 - **Sessions** lists every project, with rename and delete.
 - **Effects** sets monitor level, playback level, high-pass, and compressor.
-- **Hotkeys** are remappable.
-- **Settings** covers accent color, song detection, and the sessions folder.
+- **Settings** covers accent color, song detection, and the sessions folder, hotkeys.
 - Auto-save writes project state a couple of seconds after a change.
+
+## Download
+
+Tagged builds are published on [GitHub Releases](https://github.com/VidarBenjaminsen/GainForge/releases):
+
+- Windows: `GainForge-windows-x64.zip`
+- Linux: `GainForge-linux-x64.tar.gz`
+- macOS: `GainForge-macos-arm64.zip`
+
+Unpack the archive and run `GainForge.exe`, `gainforge`, or `GainForge.app`.
 
 ## Getting started
 
@@ -79,6 +88,19 @@ cargo build --release
 On Windows the binary is `target\release\gainforge.exe`.
 
 The first launch creates demo sessions if no projects exist yet. Record from a real input, or use **Add Track** to import audio.
+
+## Publishing a release
+
+1. Bump `version` in `Cargo.toml`.
+2. Commit the version bump.
+3. Tag the commit with the same version, prefixed with `v`:
+
+```bash
+git tag v1.3.0
+git push origin v1.3.0
+```
+
+GitHub Actions then builds Windows, Linux, and macOS packages and attaches them to the matching GitHub Release.
 
 ## Default hotkeys
 
@@ -104,7 +126,7 @@ Each session has a `project.json` plus `recordings` and `stems` folders. **Expor
 ## Stack
 
 - Rust
-- [egui / eframe](https://github.com/emilk/egui) for the interface
+- [GPUI](https://www.gpui.rs/) for the interface
 - [cpal](https://github.com/RustAudio/cpal) for audio devices
 - Local analysis for song splits, key, tempo, and stem masks
 

@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::model::{self, Project, Settings};
+use crate::model::{self, Project, Settings, TrackSource};
 
 pub fn data_dir() -> PathBuf {
     if let Some(path) = env_path("GAINFORGE_DATA").or_else(|| env_path("GROOVEFORGE_DATA")) {
@@ -48,8 +48,11 @@ pub fn load() -> (Settings, Vec<Project>, PathBuf) {
         paths.sort();
         for dir in paths {
             let file = dir.join("project.json");
-            if let Some(project) = read_json::<Project>(&file) {
+            if let Some(mut project) = read_json::<Project>(&file) {
                 remember_ids(&project);
+                if relocate_project(&mut project) {
+                    let _ = save_project(&root, &project);
+                }
                 projects.push(project);
             }
         }
@@ -87,6 +90,41 @@ pub fn delete_project_files(root: &Path, project: &Project) -> Result<(), String
 
 pub fn project_dir(root: &Path, project_id: &str) -> PathBuf {
     root.join("projects").join(project_id)
+}
+
+fn relocate_project(project: &mut Project) -> bool {
+    let mut changed = false;
+    for track in &mut project.tracks {
+        if let TrackSource::Clip { path, .. } = &mut track.source {
+            changed |= relocate_path(path);
+        }
+        if let Some(stems) = &mut track.stems {
+            for path in &mut stems.paths {
+                changed |= relocate_path(path);
+            }
+        }
+    }
+    for recording in &mut project.recordings {
+        changed |= relocate_path(&mut recording.path);
+    }
+    changed
+}
+
+fn relocate_path(path: &mut PathBuf) -> bool {
+    if path.exists() {
+        return false;
+    }
+    let rewritten = PathBuf::from(
+        path.to_string_lossy()
+            .replace("GrooveForge", "GainForge")
+            .replace("grooveforge", "gainforge"),
+    );
+    if rewritten != *path && rewritten.exists() {
+        *path = rewritten;
+        true
+    } else {
+        false
+    }
 }
 
 fn remember_ids(project: &Project) {

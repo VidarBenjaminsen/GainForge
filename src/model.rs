@@ -29,17 +29,15 @@ pub enum Nav {
     Recordings,
     Sessions,
     Effects,
-    Hotkeys,
     Settings,
 }
 
 impl Nav {
-    pub const ALL: [Nav; 6] = [
+    pub const ALL: [Nav; 5] = [
         Nav::Tracks,
         Nav::Recordings,
         Nav::Sessions,
         Nav::Effects,
-        Nav::Hotkeys,
         Nav::Settings,
     ];
 
@@ -49,7 +47,6 @@ impl Nav {
             Nav::Recordings => "Recordings",
             Nav::Sessions => "Sessions",
             Nav::Effects => "Effects",
-            Nav::Hotkeys => "Hotkeys",
             Nav::Settings => "Settings",
         }
     }
@@ -90,15 +87,19 @@ pub enum HotkeyAction {
     Stop,
     Save,
     Close,
+    Next,
+    Previous,
 }
 
 impl HotkeyAction {
-    pub const ALL: [HotkeyAction; 5] = [
+    pub const ALL: [HotkeyAction; 7] = [
         HotkeyAction::Pause,
         HotkeyAction::Record,
         HotkeyAction::Stop,
         HotkeyAction::Save,
         HotkeyAction::Close,
+        HotkeyAction::Next,
+        HotkeyAction::Previous,
     ];
 
     pub fn label(self) -> &'static str {
@@ -108,6 +109,8 @@ impl HotkeyAction {
             HotkeyAction::Stop => "Stop",
             HotkeyAction::Save => "Save the session",
             HotkeyAction::Close => "Close a menu or dialog",
+            HotkeyAction::Next => "Next song",
+            HotkeyAction::Previous => "Previous song",
         }
     }
 }
@@ -150,31 +153,54 @@ impl Hotkey {
             "Period" => ".",
             "Comma" => ",",
             "Enter" => "Enter",
+            "Left" => "Left",
+            "Right" => "Right",
             other => other,
         });
         parts.join("+")
     }
 
-    pub fn from_press(key: egui::Key, modifiers: egui::Modifiers) -> Option<Self> {
-        let name = key_name(key)?;
+    pub fn from_press(key: &str, ctrl: bool, alt: bool, shift: bool) -> Option<Self> {
+        let name = normalize_key(key)?;
         Some(Self {
-            key: name.to_string(),
-            ctrl: modifiers.ctrl || modifiers.command,
-            alt: modifiers.alt,
-            shift: modifiers.shift,
+            key: name,
+            ctrl,
+            alt,
+            shift,
         })
     }
 
-    pub fn pressed(&self, input: &egui::InputState) -> bool {
-        let Some(key) = key_from_name(&self.key) else {
-            return false;
-        };
-        if !input.key_pressed(key) {
-            return false;
-        }
-        let ctrl = input.modifiers.ctrl || input.modifiers.command;
-        ctrl == self.ctrl && input.modifiers.alt == self.alt && input.modifiers.shift == self.shift
+    pub fn matches(&self, key: &str, ctrl: bool, alt: bool, shift: bool) -> bool {
+        normalize_key(key).is_some_and(|name| name == self.key)
+            && ctrl == self.ctrl
+            && alt == self.alt
+            && shift == self.shift
     }
+}
+
+fn normalize_key(key: &str) -> Option<String> {
+    let trimmed = key.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(match trimmed {
+        " " | "space" | "Space" => "Space".into(),
+        "escape" | "Escape" | "esc" | "Esc" => "Escape".into(),
+        "enter" | "Enter" | "return" | "Return" => "Enter".into(),
+        "tab" | "Tab" => "Tab".into(),
+        "backspace" | "Backspace" => "Backspace".into(),
+        "delete" | "Delete" => "Delete".into(),
+        "." | "period" | "Period" => "Period".into(),
+        "," | "comma" | "Comma" => "Comma".into(),
+        "left" | "Left" | "arrowleft" | "ArrowLeft" => "Left".into(),
+        "right" | "Right" | "arrowright" | "ArrowRight" => "Right".into(),
+        other if other.len() == 1 => other.to_ascii_uppercase(),
+        other => {
+            let mut chars = other.chars();
+            let first = chars.next()?.to_ascii_uppercase();
+            format!("{first}{}", chars.as_str())
+        }
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,6 +210,10 @@ pub struct HotkeyMap {
     pub stop: Hotkey,
     pub save: Hotkey,
     pub close: Hotkey,
+    #[serde(default = "default_next_hotkey")]
+    pub next: Hotkey,
+    #[serde(default = "default_previous_hotkey")]
+    pub previous: Hotkey,
 }
 
 impl Default for HotkeyMap {
@@ -194,8 +224,18 @@ impl Default for HotkeyMap {
             stop: Hotkey::new("Period", false),
             save: Hotkey::new("S", true),
             close: Hotkey::new("Escape", false),
+            next: default_next_hotkey(),
+            previous: default_previous_hotkey(),
         }
     }
+}
+
+fn default_next_hotkey() -> Hotkey {
+    Hotkey::new("Right", false)
+}
+
+fn default_previous_hotkey() -> Hotkey {
+    Hotkey::new("Left", false)
 }
 
 impl HotkeyMap {
@@ -206,6 +246,8 @@ impl HotkeyMap {
             HotkeyAction::Stop => &self.stop,
             HotkeyAction::Save => &self.save,
             HotkeyAction::Close => &self.close,
+            HotkeyAction::Next => &self.next,
+            HotkeyAction::Previous => &self.previous,
         }
     }
 
@@ -216,6 +258,8 @@ impl HotkeyMap {
             HotkeyAction::Stop => self.stop = hotkey,
             HotkeyAction::Save => self.save = hotkey,
             HotkeyAction::Close => self.close = hotkey,
+            HotkeyAction::Next => self.next = hotkey,
+            HotkeyAction::Previous => self.previous = hotkey,
         }
     }
 
@@ -223,167 +267,6 @@ impl HotkeyMap {
         HotkeyAction::ALL.into_iter().find(|action| *action != except && self.get(*action) == hotkey)
     }
 }
-
-fn key_name(key: egui::Key) -> Option<&'static str> {
-    Some(match key {
-        egui::Key::Space => "Space",
-        egui::Key::Escape => "Escape",
-        egui::Key::Enter => "Enter",
-        egui::Key::Tab => "Tab",
-        egui::Key::Backspace => "Backspace",
-        egui::Key::Delete => "Delete",
-        egui::Key::Insert => "Insert",
-        egui::Key::Home => "Home",
-        egui::Key::End => "End",
-        egui::Key::PageUp => "PageUp",
-        egui::Key::PageDown => "PageDown",
-        egui::Key::ArrowUp => "ArrowUp",
-        egui::Key::ArrowDown => "ArrowDown",
-        egui::Key::ArrowLeft => "ArrowLeft",
-        egui::Key::ArrowRight => "ArrowRight",
-        egui::Key::Period => "Period",
-        egui::Key::Comma => "Comma",
-        egui::Key::Minus => "Minus",
-        egui::Key::Equals => "Equals",
-        egui::Key::Slash => "Slash",
-        egui::Key::Backslash => "Backslash",
-        egui::Key::Semicolon => "Semicolon",
-        egui::Key::Quote => "Quote",
-        egui::Key::Backtick => "Backtick",
-        egui::Key::OpenBracket => "OpenBracket",
-        egui::Key::CloseBracket => "CloseBracket",
-        egui::Key::A => "A",
-        egui::Key::B => "B",
-        egui::Key::C => "C",
-        egui::Key::D => "D",
-        egui::Key::E => "E",
-        egui::Key::F => "F",
-        egui::Key::G => "G",
-        egui::Key::H => "H",
-        egui::Key::I => "I",
-        egui::Key::J => "J",
-        egui::Key::K => "K",
-        egui::Key::L => "L",
-        egui::Key::M => "M",
-        egui::Key::N => "N",
-        egui::Key::O => "O",
-        egui::Key::P => "P",
-        egui::Key::Q => "Q",
-        egui::Key::R => "R",
-        egui::Key::S => "S",
-        egui::Key::T => "T",
-        egui::Key::U => "U",
-        egui::Key::V => "V",
-        egui::Key::W => "W",
-        egui::Key::X => "X",
-        egui::Key::Y => "Y",
-        egui::Key::Z => "Z",
-        egui::Key::Num0 => "0",
-        egui::Key::Num1 => "1",
-        egui::Key::Num2 => "2",
-        egui::Key::Num3 => "3",
-        egui::Key::Num4 => "4",
-        egui::Key::Num5 => "5",
-        egui::Key::Num6 => "6",
-        egui::Key::Num7 => "7",
-        egui::Key::Num8 => "8",
-        egui::Key::Num9 => "9",
-        egui::Key::F1 => "F1",
-        egui::Key::F2 => "F2",
-        egui::Key::F3 => "F3",
-        egui::Key::F4 => "F4",
-        egui::Key::F5 => "F5",
-        egui::Key::F6 => "F6",
-        egui::Key::F7 => "F7",
-        egui::Key::F8 => "F8",
-        egui::Key::F9 => "F9",
-        egui::Key::F10 => "F10",
-        egui::Key::F11 => "F11",
-        egui::Key::F12 => "F12",
-        _ => return None,
-    })
-}
-
-fn key_from_name(name: &str) -> Option<egui::Key> {
-    KEYS.iter().copied().find(|key| key_name(*key) == Some(name))
-}
-
-const KEYS: &[egui::Key] = &[
-    egui::Key::Space,
-    egui::Key::Escape,
-    egui::Key::Enter,
-    egui::Key::Tab,
-    egui::Key::Backspace,
-    egui::Key::Delete,
-    egui::Key::Insert,
-    egui::Key::Home,
-    egui::Key::End,
-    egui::Key::PageUp,
-    egui::Key::PageDown,
-    egui::Key::ArrowUp,
-    egui::Key::ArrowDown,
-    egui::Key::ArrowLeft,
-    egui::Key::ArrowRight,
-    egui::Key::Period,
-    egui::Key::Comma,
-    egui::Key::Minus,
-    egui::Key::Equals,
-    egui::Key::Slash,
-    egui::Key::Backslash,
-    egui::Key::Semicolon,
-    egui::Key::Quote,
-    egui::Key::Backtick,
-    egui::Key::OpenBracket,
-    egui::Key::CloseBracket,
-    egui::Key::A,
-    egui::Key::B,
-    egui::Key::C,
-    egui::Key::D,
-    egui::Key::E,
-    egui::Key::F,
-    egui::Key::G,
-    egui::Key::H,
-    egui::Key::I,
-    egui::Key::J,
-    egui::Key::K,
-    egui::Key::L,
-    egui::Key::M,
-    egui::Key::N,
-    egui::Key::O,
-    egui::Key::P,
-    egui::Key::Q,
-    egui::Key::R,
-    egui::Key::S,
-    egui::Key::T,
-    egui::Key::U,
-    egui::Key::V,
-    egui::Key::W,
-    egui::Key::X,
-    egui::Key::Y,
-    egui::Key::Z,
-    egui::Key::Num0,
-    egui::Key::Num1,
-    egui::Key::Num2,
-    egui::Key::Num3,
-    egui::Key::Num4,
-    egui::Key::Num5,
-    egui::Key::Num6,
-    egui::Key::Num7,
-    egui::Key::Num8,
-    egui::Key::Num9,
-    egui::Key::F1,
-    egui::Key::F2,
-    egui::Key::F3,
-    egui::Key::F4,
-    egui::Key::F5,
-    egui::Key::F6,
-    egui::Key::F7,
-    egui::Key::F8,
-    egui::Key::F9,
-    egui::Key::F10,
-    egui::Key::F11,
-    egui::Key::F12,
-];
 
 fn one_gain() -> f32 {
     1.0

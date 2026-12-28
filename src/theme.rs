@@ -1,20 +1,20 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+//! Colors and accent helpers shared by the GPUI views.
 
-use egui::{Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Stroke, Visuals};
-
-pub const BG: Color32 = Color32::from_rgb(6, 13, 21);
-pub const PANEL: Color32 = Color32::from_rgb(12, 19, 29);
-pub const PANEL_HI: Color32 = Color32::from_rgb(20, 28, 40);
-pub const STROKE: Color32 = Color32::from_rgb(38, 48, 64);
-pub const TEXT: Color32 = Color32::from_rgb(232, 234, 240);
-pub const MUTED: Color32 = Color32::from_rgb(154, 161, 173);
-pub const DIM: Color32 = Color32::from_rgb(104, 112, 126);
-pub const GREEN: Color32 = Color32::from_rgb(72, 186, 96);
-pub const RED: Color32 = Color32::from_rgb(230, 48, 54);
-pub const AMBER: Color32 = Color32::from_rgb(224, 176, 64);
-pub const WAVE_FUTURE: Color32 = Color32::from_rgb(186, 188, 198);
-pub const GRID: Color32 = Color32::from_rgb(36, 48, 64);
+pub const BG: u32 = 0x060d15;
+pub const PANEL: u32 = 0x0c131d;
+pub const PANEL_HI: u32 = 0x141c28;
+pub const STROKE: u32 = 0x263040;
+pub const TEXT: u32 = 0xe8eaf0;
+pub const MUTED: u32 = 0x9aa1ad;
+pub const DIM: u32 = 0x68707e;
+pub const GREEN: u32 = 0x48ba60;
+pub const RED: u32 = 0xe63036;
+pub const AMBER: u32 = 0xe0b040;
+pub const WAVE_FUTURE: u32 = 0xbabcc6;
+pub const GRID: u32 = 0x243040;
+pub const ROW: u32 = 0x080e16;
+pub const HOVER: u32 = 0x16202c;
+pub const SELECTED: u32 = 0x221e38;
 
 pub const DEFAULT_ACCENT: [u8; 3] = [126, 85, 191];
 
@@ -29,72 +29,15 @@ pub const PRESETS: &[(&str, [u8; 3])] = &[
     ("Rose", [220, 90, 130]),
 ];
 
-static BOLD_OK: AtomicBool = AtomicBool::new(false);
-
-pub fn accent(rgb: [u8; 3]) -> Color32 {
-    Color32::from_rgb(rgb[0], rgb[1], rgb[2])
+pub fn accent_u32(rgb: [u8; 3]) -> u32 {
+    ((rgb[0] as u32) << 16) | ((rgb[1] as u32) << 8) | rgb[2] as u32
 }
 
-pub fn with_alpha(rgb: [u8; 3], a: u8) -> Color32 {
-    Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], a)
-}
-
-pub fn font(size: f32, bold: bool) -> FontId {
-    let family = if bold && BOLD_OK.load(Ordering::Relaxed) {
-        FontFamily::Name("Bold".into())
-    } else {
-        FontFamily::Proportional
-    };
-    FontId::new(size, family)
-}
-
-pub fn install_fonts(ctx: &Context) {
-    let mut fonts = FontDefinitions::default();
-    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
-        fonts.font_data.insert(
-            "Segoe".to_owned(),
-            Arc::new(FontData::from_owned(bytes)),
-        );
-        if let Some(fam) = fonts.families.get_mut(&FontFamily::Proportional) {
-            fam.insert(0, "Segoe".to_owned());
-        }
-    }
-    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeuib.ttf") {
-        fonts.font_data.insert(
-            "SegoeBold".to_owned(),
-            Arc::new(FontData::from_owned(bytes)),
-        );
-        fonts
-            .families
-            .insert(FontFamily::Name("Bold".into()), vec!["SegoeBold".to_owned()]);
-        BOLD_OK.store(true, Ordering::Relaxed);
-    }
-    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
-    ctx.set_fonts(fonts);
-}
-
-pub fn install_visuals(ctx: &Context, accent_rgb: [u8; 3]) {
-    let accent = accent(accent_rgb);
-    let mut v = Visuals::dark();
-    v.panel_fill = PANEL;
-    v.window_fill = PANEL_HI;
-    v.extreme_bg_color = BG;
-    v.faint_bg_color = PANEL_HI;
-    v.override_text_color = Some(TEXT);
-    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, MUTED);
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, STROKE);
-    v.widgets.inactive.bg_fill = PANEL_HI;
-    v.widgets.inactive.weak_bg_fill = PANEL_HI;
-    v.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
-    v.widgets.hovered.bg_fill = Color32::from_rgb(32, 42, 58);
-    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(32, 42, 58);
-    v.widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT);
-    v.widgets.active.bg_fill = with_alpha(accent_rgb, 70);
-    v.widgets.active.weak_bg_fill = with_alpha(accent_rgb, 50);
-    v.widgets.active.fg_stroke = Stroke::new(1.0, TEXT);
-    v.selection.bg_fill = with_alpha(accent_rgb, 80);
-    v.selection.stroke = Stroke::new(1.0, accent);
-    ctx.set_visuals(v);
+/// Soft pulse used by placeholder bars while a recording is being added.
+pub fn skeleton(time: f64) -> u32 {
+    let wave = ((time * 2.4).sin() * 0.5 + 0.5) as f32;
+    let value = (0x16 as f32 + (0x2c - 0x16) as f32 * wave).round() as u32;
+    (value << 16) | ((value + 4) << 8) | (value + 10)
 }
 
 pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> [u8; 3] {
@@ -137,8 +80,4 @@ pub fn rgb_hue(rgb: [u8; 3]) -> f32 {
         (r - g) / d + 4.0
     };
     (h / 6.0).rem_euclid(1.0)
-}
-
-pub fn clear_rgba() -> [f32; 4] {
-    BG.to_normalized_gamma_f32()
 }
