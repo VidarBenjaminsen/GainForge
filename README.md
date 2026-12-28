@@ -6,6 +6,16 @@ The app is a single dark window with session tabs, a live track list, waveform t
 
 ![GainForge session view after a rehearsal has been split into songs](docs/images/tracks.png)
 
+## Download
+
+You can run GainForge without building it from source. Tagged builds are published on [GitHub Releases](https://github.com/VidarBenjaminsen/GainForge/releases):
+
+- Windows: `GainForge-windows-x64.zip` — unpack and run `GainForge.exe`
+- Linux: `GainForge-linux-x64.tar.gz` — unpack and run `gainforge`
+- macOS: `GainForge-macos-arm64.zip` — unpack and open `GainForge.app`
+
+The first launch creates demo sessions if no projects exist yet. Record from a real input, or use **Add Track** to import audio.
+
 ## What it does
 
 A typical session looks like this:
@@ -13,7 +23,7 @@ A typical session looks like this:
 1. Open or create a session tab.
 2. Pick an input device, output device, and buffer size.
 3. Record the rehearsal. The waveform grows live, and finished songs appear in the track list as gaps are detected.
-4. Stop the take. GainForge keeps the full recording, drops short or quiet sections, and writes the songs into the playlist.
+4. Press the record button again to stop the take. GainForge keeps the full recording, drops short or quiet sections, and writes the songs into the playlist.
 5. Open a song to play it, rename it, trim the edges, or split it further.
 6. Separate a finished track into stems, then mute, solo, and mix those lanes.
 7. Export one track, every track in the session, or the four stem files.
@@ -26,7 +36,7 @@ A typical session looks like this:
 
 - Continuous capture from the selected input device.
 - Live session waveform with a running clock.
-- Pause and resume without closing the take.
+- The record button starts a take and stops it. The play button shows play when idle and pause while audio is playing.
 - **Listen while recording** lets you play earlier tracks or the current session while capture continues. Playback is ducked so the live input stays usable.
 - Input and output cards with peak meters. On Windows, the output slider sets the device volume.
 - Buffer size from 64 to 2048 samples, with a latency readout.
@@ -45,8 +55,9 @@ Each kept song is analyzed for a key and tempo guess, shown under the track name
 - Session tabs across the top. Closing a tab hides the session; deleting it removes the files.
 - Track list with duration, ready state, and play controls.
 - Waveform scrubbing for the session or the selected song.
+- Waveform zoom with **−**, **+**, and **Fit**. The mouse wheel zooms around the pointer; Shift-wheel pans.
 - Edit view for trim handles, zoom, **Split here**, and **Split at gaps**.
-- Import WAV or MP3 as a new track, or add a WAV/MP3 as a recording and let the song finder cut it.
+- **Add Track** opens a file picker and imports WAV or MP3 as a new track. **Add recording** opens a file picker and lets the song finder cut the file into songs.
 - Export one track as WAV, every finished track into `sessions/{session name}/`, or separated stems into a folder.
 
 ### Stems
@@ -58,22 +69,22 @@ Stem separation is local DSP: attacks go to drums, low sustain to bass, centered
 - **Recordings** keeps every take, including the parts between songs.
 - **Sessions** lists every project, with rename and delete.
 - **Effects** sets monitor level, playback level, high-pass, and compressor.
-- **Settings** covers accent color, song detection, and the sessions folder, hotkeys.
+- **Settings** opens on a left-hand list: **General** for accent color, song detection, and the sessions folder, and **Hotkeys** for shortcuts.
 - Auto-save writes project state a couple of seconds after a change.
-
-## Download
-
-Version builds are published on [GitHub Releases](https://github.com/VidarBenjaminsen/GainForge/releases):
-
-- Windows: `GainForge-windows-x64.zip`
-- Linux: `GainForge-linux-x64.tar.gz`
-- macOS: `GainForge-macos-arm64.zip`
-
-Unpack the archive and run `GainForge.exe`, `gainforge`, or `GainForge.app`.
 
 ## Getting started
 
-You need a recent Rust toolchain.
+Download a release, unpack it, and run the app. No Rust toolchain is required for that path.
+
+To try a session quickly:
+
+1. Open or create a session tab.
+2. Choose the input and output devices.
+3. Press record, play, then press record again to stop and split the take.
+
+## Build from source
+
+Developers can build GainForge with a recent Rust toolchain.
 
 ```bash
 cargo run
@@ -87,26 +98,32 @@ cargo build --release
 
 On Windows the binary is `target\release\gainforge.exe`.
 
-The first launch creates demo sessions if no projects exist yet. Record from a real input, or use **Add Track** to import audio.
-
 ## Publishing a release
 
 1. Bump `version` in `Cargo.toml`.
-2. Commit and push that change to `master`.
+2. Commit the version bump.
+3. Tag the commit with the same version, prefixed with `v`:
 
-GitHub Actions then builds Windows, Linux, and macOS packages and publishes them as GitHub Release `v` plus the new version. Other `Cargo.toml` edits do not publish.
+```bash
+git tag v1.3.0
+git push origin v1.3.0
+```
+
+GitHub Actions then builds Windows, Linux, and macOS packages and attaches them to the matching GitHub Release.
 
 ## Default hotkeys
 
 | Action | Key |
 | --- | --- |
-| Pause or resume | `Space` |
-| Record | `R` |
-| Stop | `.` |
+| Play or pause | `Space` |
+| Record or stop recording | `R` |
+| Stop playback | `.` |
+| Next song | `Right` |
+| Previous song | `Left` |
 | Save the session | `Ctrl+S` |
 | Close a menu or dialog | `Esc` |
 
-Change these on the Hotkeys page. Shortcuts are ignored while a text field is focused.
+Change these on **Settings → Hotkeys**. Shortcuts are ignored while a text field is focused.
 
 ## Where files live
 
