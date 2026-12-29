@@ -12,7 +12,7 @@ impl GainApp {
     pub fn select_track(&mut self, id: u64) {
         let already = self.selected == Some(id) && matches!(self.center, Center::Track(current) if current == id);
         self.selected = Some(id);
-        if already || matches!(self.rec_state, RecState::Recording | RecState::Paused) {
+        if already {
             return;
         }
         self.center = Center::Track(id);
@@ -150,10 +150,6 @@ impl GainApp {
     }
 
     pub fn play_edit(&mut self, id: u64, at: f32) {
-        if self.engine.is_recording() && !self.settings.listen_while_recording {
-            self.toast("Turn on Listen while recording to play tracks while capturing.");
-            return;
-        }
         let Some((path, rate, frames)) = self.edit_file(id) else {
             self.toast("This track has no recording to edit.");
             return;

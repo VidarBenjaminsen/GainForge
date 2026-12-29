@@ -9,7 +9,7 @@ use crate::persist;
 impl GainApp {
     pub fn toggle_record(&mut self) {
         match self.rec_state {
-            RecState::Recording | RecState::Paused => self.stop_all(),
+            RecState::Recording | RecState::Paused => self.stop_recording(),
             RecState::Saving => {}
             RecState::Idle => {
                 if !self.tab_open() {
@@ -40,9 +40,9 @@ impl GainApp {
                     project.session_playhead = 0.0;
                     project.session = SessionSource::Empty;
                 }
-                self.show_tracks();
-                self.audition = Audition::None;
-                self.engine.stop_play();
+                self.selected = None;
+                self.center = Center::Session;
+                self.fit_wave();
                 self.engine.start_record(path);
                 self.rec_state = RecState::Recording;
                 self.dirty = true;
@@ -93,21 +93,20 @@ impl GainApp {
     }
 
     pub fn stop_all(&mut self) {
-        let was_recording = matches!(self.rec_state, RecState::Recording | RecState::Paused);
-        if was_recording {
-            self.engine.stop_record();
-            self.rec_state = RecState::Saving;
-        }
         self.engine.stop_play();
         self.audition = Audition::None;
         self.write_playhead(0.0);
     }
 
-    pub fn play_session_at(&mut self, seconds: f32) {
-        if self.engine.is_recording() && !self.settings.listen_while_recording {
-            self.toast("Turn on Listen while recording to audition during a take.");
-            return;
+    pub fn stop_recording(&mut self) {
+        if matches!(self.rec_state, RecState::Recording | RecState::Paused) {
+            self.engine.stop_record();
+            self.rec_state = RecState::Saving;
         }
+        self.stop_all();
+    }
+
+    pub fn play_session_at(&mut self, seconds: f32) {
         let rate = self.engine.input_rate().max(48_000);
         let (at, built) = {
             let project = self.project();
@@ -163,10 +162,6 @@ impl GainApp {
     }
 
     pub fn play_track(&mut self, id: u64, at: f32) {
-        if self.engine.is_recording() && !self.settings.listen_while_recording {
-            self.toast("Turn on Listen while recording to play tracks while capturing.");
-            return;
-        }
         let spec = {
             let Some(track) = self.project().track(id) else {
                 return;

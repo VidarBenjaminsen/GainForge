@@ -85,7 +85,7 @@ fn track_list(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl In
                                         .child(if adding {
                                             "Adding recording"
                                         } else if recording {
-                                            "Adding live to project"
+                                            "Suggestions appear while recording"
                                         } else {
                                             "Record a take to capture songs"
                                         }),
@@ -139,11 +139,7 @@ fn track_list(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl In
                     let selected = studio.app.selected == Some(track.id);
                     let playing = studio.app.engine.is_playing()
                         && matches!(studio.app.audition, Audition::Track(id) | Audition::Stems(id) if id == track.id);
-                    let subtitle = if track.live {
-                        format!("{} · live", track.subtitle)
-                    } else {
-                        track.subtitle.clone()
-                    };
+                    let subtitle = track.subtitle.clone();
                     div()
                         .id(SharedString::from(format!("track-{}", track.id)))
                         .h(px(66.0))
@@ -395,6 +391,14 @@ fn center_body(studio: &mut Studio, accent: u32, cx: &mut Context<Studio>) -> gp
         Center::Stems(id) => stems(studio, id, accent, cx).into_any_element(),
         Center::Edit(id) => edit(studio, id, accent, cx).into_any_element(),
         Center::Track(_) => wave(studio, accent, cx).into_any_element(),
+        Center::Session
+            if matches!(
+                studio.app.rec_state,
+                RecState::Recording | RecState::Paused | RecState::Saving
+            ) || !studio.app.project().session_peaks.is_empty() =>
+        {
+            wave(studio, accent, cx).into_any_element()
+        }
         Center::Session => empty_tracks(studio).into_any_element(),
     }
 }
@@ -424,6 +428,11 @@ fn wave(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> gpui::AnyElem
             .track(id)
             .map(|track| (track.peaks.clone(), track.duration.max(0.1), track.playhead))
             .unwrap_or_else(|| (Vec::new(), 1.0, 0.0)),
+        Center::Session => (
+            studio.app.project().session_peaks.clone(),
+            studio.app.project().session_seconds.max(0.1),
+            studio.app.project().session_playhead,
+        ),
         _ => (Vec::new(), 1.0, 0.0),
     };
     let (view_start, view_span) = studio.app.wave_window(duration);

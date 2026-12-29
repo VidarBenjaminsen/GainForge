@@ -273,7 +273,9 @@ impl GainApp {
             let peaks = self.engine.take_peaks();
             let rate = self.engine.input_rate().max(1) as f32;
             let seconds = self.engine.recorded_frames() as f32 / rate;
-            let follow_head = self.audition == Audition::Session && !self.engine.is_playing();
+            let follow_head = matches!(self.center, Center::Session)
+                && (self.audition == Audition::Session || self.audition == Audition::None)
+                && !self.engine.is_playing();
             let extend_len = self.engine.is_playing() && self.audition == Audition::Session;
             {
                 let project = self.project_mut();
@@ -863,10 +865,14 @@ impl GainApp {
             self.settings.gap_secs,
         );
         let gap = self.settings.gap_secs as f64;
-        let closed: Vec<(f64, f64)> = split
+        let closed: Vec<(f64, f64, bool)> = split
             .songs
             .into_iter()
-            .filter(|(_, end)| now - *end >= gap * 0.85)
+            .map(|(start, end)| {
+                let open = now - end < gap * 0.85;
+                (start, end, open)
+            })
+            .filter(|(_, end, open)| *open || now - *end >= gap * 0.85)
             .collect();
         let token = self.live_token;
         let path_rate = rate;
@@ -877,14 +883,15 @@ impl GainApp {
             let TrackSource::Live { start_frame, .. } = track.source else {
                 return false;
             };
-            closed.iter().any(|(start, _)| {
+            closed.iter().any(|(start, _, _)| {
                 let existing = start_frame as f64 / path_rate as f64;
                 (existing - *start).abs() < 1.0
             })
         });
-        for (start, end) in closed {
+        for (start, end, open) in closed {
             let start_frame = (start * rate as f64) as u64;
             let end_frame = (end * rate as f64) as u64;
+            let subtitle = if open { "Still recording" } else { "Suggestion" };
             let project = self.project_mut();
             if let Some(track) = project.tracks.iter_mut().find(|track| {
                 track.live && track.recording_id == Some(token) && matches!(
@@ -894,6 +901,7 @@ impl GainApp {
             }) {
                 track.duration = (end - start) as f32;
                 track.peaks = analyze::slice_peaks(&peaks, PEAK_HOP, rate, start, end);
+                track.subtitle = subtitle.into();
                 if let TrackSource::Live { end_frame: slot, .. } = &mut track.source {
                     *slot = end_frame;
                 }
@@ -903,7 +911,7 @@ impl GainApp {
                 project.tracks.push(Track {
                     id,
                     name: format!("Track {number}"),
-                    subtitle: "Live segment".into(),
+                    subtitle: subtitle.into(),
                     duration: (end - start) as f32,
                     peaks: analyze::slice_peaks(&peaks, PEAK_HOP, rate, start, end),
                     initial: "L".into(),
@@ -921,9 +929,6 @@ impl GainApp {
                     recording_id: Some(token),
                 });
             }
-        }
-        if matches!(self.center, Center::Session) {
-            self.show_tracks();
         }
     }
 

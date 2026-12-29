@@ -38,7 +38,7 @@ A typical session looks like this:
 - Continuous capture from the selected input device.
 - Live session waveform with a running clock.
 - The record button starts a take and stops it. The play button shows play when idle and pause while audio is playing.
-- **Listen while recording** lets you play earlier tracks or the current session while capture continues. Playback is ducked so the live input stays usable.
+- Recording always captures the input, including breaks. You can play songs and move around while a take is running. The live wave grows as you record, song suggestions appear in the track list, and the take is checked again after you stop.
 - Input and output cards with peak meters. On Windows, the output slider sets the device volume.
 - Buffer size from 64 to 2048 samples, with a latency readout.
 
