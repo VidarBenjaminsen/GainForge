@@ -88,34 +88,37 @@ jobs:
           mkdir -p "$app/Contents/MacOS"
           cp target/release/gainforge "$app/Contents/MacOS/GainForge"
           chmod +x "$app/Contents/MacOS/GainForge"
-          cat > "$app/Contents/Info.plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleName</key>
-  <string>GainForge</string>
-  <key>CFBundleDisplayName</key>
-  <string>GainForge</string>
-  <key>CFBundleIdentifier</key>
-  <string>com.GainForge.GainForge</string>
-  <key>CFBundleVersion</key>
-  <string>${version}</string>
-  <key>CFBundleShortVersionString</key>
-  <string>${version}</string>
-  <key>CFBundleExecutable</key>
-  <string>GainForge</string>
-  <key>CFBundlePackageType</key>
-  <string>APPL</string>
-  <key>LSMinimumSystemVersion</key>
-  <string>12.0</string>
-  <key>NSMicrophoneUsageDescription</key>
-  <string>GainForge records band practice sessions from the selected input device.</string>
-  <key>NSHighResolutionCapable</key>
-  <true/>
-</dict>
-</plist>
-EOF
+          cat > "$app/Contents/Info.plist" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>GainForge</string>
+            <key>CFBundleDisplayName</key>
+            <string>GainForge</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.GainForge.GainForge</string>
+            <key>CFBundleVersion</key>
+            <string>VERSION</string>
+            <key>CFBundleShortVersionString</key>
+            <string>VERSION</string>
+            <key>CFBundleExecutable</key>
+            <string>GainForge</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>12.0</string>
+            <key>NSMicrophoneUsageDescription</key>
+            <string>GainForge records band practice sessions from the selected input device.</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+          # The plist lines are indented so they stay inside this YAML block.
+          sed -i '' 's/^          //' "$app/Contents/Info.plist"
+          sed -i '' "s/VERSION/${version}/g" "$app/Contents/Info.plist"
           cp README.md LICENSE dist/
           ditto -c -k --keepParent "$app" GainForge-macos-arm64.zip
           zip -g GainForge-macos-arm64.zip -j README.md LICENSE
