@@ -1,9 +1,8 @@
-name: CI
+name: Release
 
 on:
   push:
     branches: [master, main]
-  pull_request:
 
 permissions:
   contents: read
@@ -13,8 +12,31 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  gate:
+    name: Check release commit
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.check.outputs.release }}
+    steps:
+      - id: check
+        env:
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          first_line="${COMMIT_MESSAGE%%$'\n'*}"
+          first_line="${first_line%$'\r'}"
+          if [[ "$first_line" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Release commit: $first_line"
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Skipping release. Commit message must be vx.x.x, got: $first_line"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     name: Build (${{ matrix.os }})
+    needs: gate
+    if: needs.gate.outputs.release == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -153,8 +175,8 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    if: github.event_name == 'push'
-    needs: build
+    needs: [gate, build]
+    if: needs.gate.outputs.release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
