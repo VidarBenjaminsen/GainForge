@@ -213,6 +213,26 @@ impl Studio {
         .detach();
     }
 
+    pub fn prompt_data_folder(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.dialog_open {
+            return;
+        }
+        self.dialog_open = true;
+        let dialog = crate::dialog::folder_dialog(window, "Save GainForge data");
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = dialog.pick_folder().await;
+            this.update(cx, |studio, cx| {
+                studio.dialog_open = false;
+                if let Some(folder) = picked {
+                    studio.app.change_data_dir(folder.path().to_path_buf());
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn prompt_export_stems(&mut self, window: &Window, id: u64, cx: &mut Context<Self>) {
         if self.dialog_open {
             return;

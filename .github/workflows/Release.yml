@@ -43,7 +43,7 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -145,28 +145,28 @@ jobs:
           ditto -c -k --keepParent "$app" GainForge-macos-arm64.zip
           zip -g GainForge-macos-arm64.zip -j README.md LICENSE
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: runner.os == 'Windows'
         with:
           name: GainForge-Setup-x64
           path: GainForge-Setup-x64.exe
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: runner.os == 'Windows' && github.event_name == 'push'
         with:
           name: GainForge-windows-x64
           path: GainForge-windows-x64.zip
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: runner.os == 'Linux' && github.event_name == 'push'
         with:
           name: GainForge-linux-x64
           path: GainForge-linux-x64.tar.gz
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: runner.os == 'macOS' && github.event_name == 'push'
         with:
           name: GainForge-macos-arm64
@@ -181,7 +181,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Read crate version
         id: meta
@@ -204,7 +204,7 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: steps.meta.outputs.publish == 'true'
         with:
           path: artifacts

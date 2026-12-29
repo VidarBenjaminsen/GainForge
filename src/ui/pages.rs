@@ -519,37 +519,47 @@ fn settings_nav(
 
 fn general_settings(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl IntoElement {
     let hue = theme::rgb_hue(studio.app.settings.accent);
+    let default_dir = crate::persist::install_data_dir();
+    let using_default = studio
+        .app
+        .data_dir
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&default_dir.to_string_lossy());
     div()
         .flex()
         .flex_col()
-        .child(div().child("Accent"))
-        .child(div().flex().gap_2().mt_2().children(theme::PRESETS.iter().map(|(name, rgb_accent)| {
-            let value = *rgb_accent;
-            div()
-                .id(*name)
-                .w(px(28.0))
-                .h(px(28.0))
-                .rounded_full()
-                .bg(rgb(theme::accent_u32(value)))
-                .cursor_pointer()
-                .on_click(cx.listener(move |studio, _, _, cx| {
-                    studio.app.set_accent(value);
-                    cx.notify();
-                }))
-                .when(studio.app.settings.accent == value, |el| {
-                    el.border_2().border_color(rgb(0xffffff))
-                })
-        })))
-        .child(div().mt_3().w(px(420.0)).child(paint::slider(
-            hue,
-            0.0,
-            1.0,
-            accent,
-            super::bind(cx, |studio, value| {
-                studio.app.set_accent(theme::hsv_to_rgb(value, 0.55, 0.72));
-            }),
-        )))
-        .child(slider_row(
+        .gap_3()
+        .child(
+            settings_section()
+                .child(section_title("Accent"))
+                .child(div().flex().gap_2().mt_2().children(theme::PRESETS.iter().map(|(name, rgb_accent)| {
+                    let value = *rgb_accent;
+                    div()
+                        .id(*name)
+                        .w(px(28.0))
+                        .h(px(28.0))
+                        .rounded_full()
+                        .bg(rgb(theme::accent_u32(value)))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |studio, _, _, cx| {
+                            studio.app.set_accent(value);
+                            cx.notify();
+                        }))
+                        .when(studio.app.settings.accent == value, |el| {
+                            el.border_2().border_color(rgb(0xffffff))
+                        })
+                })))
+                .child(div().mt_3().w(px(420.0)).child(paint::slider(
+                    hue,
+                    0.0,
+                    1.0,
+                    accent,
+                    super::bind(cx, |studio, value| {
+                        studio.app.set_accent(theme::hsv_to_rgb(value, 0.55, 0.72));
+                    }),
+                ))),
+        )
+        .child(settings_section().child(slider_row(
             "Minimum song",
             "Shorter jams, talk, and quiet bursts are dropped unless they are the only thing in the take.",
             studio.app.settings.min_song_secs,
@@ -559,8 +569,8 @@ fn general_settings(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> i
             accent,
             cx,
             |studio, value| studio.app.settings.min_song_secs = value,
-        ))
-        .child(slider_row(
+        )))
+        .child(settings_section().child(slider_row(
             "Gap between songs",
             "A stop shorter than this stays in the song.",
             studio.app.settings.gap_secs.max(5.0),
@@ -570,13 +580,13 @@ fn general_settings(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> i
             accent,
             cx,
             |studio, value| studio.app.settings.gap_secs = value,
-        ))
+        )))
         .child(
-            div()
-                .mt_3()
-                .child("Export format")
+            settings_section()
+                .child(section_title("Export format"))
                 .child(
                     div()
+                        .mt_1()
                         .text_xs()
                         .text_color(rgb(theme::DIM))
                         .child("Tracks, sessions, and stems are written in this format."),
@@ -601,33 +611,91 @@ fn general_settings(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> i
                 ),
         )
         .child(
-            div()
-                .mt_3()
-                .child("Where do you want to save data")
+            settings_section()
+                .child(section_title("Where do you want to save data"))
                 .child(
                     div()
                         .mt_1()
                         .text_sm()
                         .text_color(rgb(theme::MUTED))
                         .child(studio.app.data_dir.display().to_string()),
+                )
+                .child(
+                    div()
+                        .mt_2()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("change-data")
+                                .px_3()
+                                .py_1()
+                                .rounded_md()
+                                .bg(rgb(accent))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|studio, _, window, cx| {
+                                    studio.prompt_data_folder(window, cx);
+                                    cx.notify();
+                                }))
+                                .child("Change folder"),
+                        )
+                        .child(
+                            div()
+                                .id("open-data")
+                                .px_3()
+                                .py_1()
+                                .rounded_md()
+                                .bg(rgb(theme::ROW))
+                                .border_1()
+                                .border_color(rgb(theme::STROKE))
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .cursor_pointer()
+                                .on_click(cx.listener(|studio, _, _, cx| {
+                                    studio.app.reveal(&studio.app.data_dir);
+                                    cx.notify();
+                                }))
+                                .child(icon(icons::FOLDER_OPEN, 16.0, theme::TEXT))
+                                .child("Open folder"),
+                        )
+                        .when(!using_default, |el| {
+                            el.child(
+                                div()
+                                    .id("default-data")
+                                    .px_3()
+                                    .py_1()
+                                    .rounded_md()
+                                    .bg(rgb(theme::ROW))
+                                    .border_1()
+                                    .border_color(rgb(theme::STROKE))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|studio, _, _, cx| {
+                                        studio.app.change_data_dir(crate::persist::install_data_dir());
+                                        cx.notify();
+                                    }))
+                                    .child("Use install folder"),
+                            )
+                        }),
                 ),
         )
-        .child(
-            div()
-                .id("open-data")
-                .mt_2()
-                .flex()
-                .items_center()
-                .gap_2()
-                .cursor_pointer()
-                .on_click(cx.listener(|studio, _, _, cx| {
-                    studio.app.reveal(&studio.app.data_dir);
-                    cx.notify();
-                }))
-                .child(icon(icons::FOLDER_OPEN, 16.0, theme::TEXT))
-                .child("Open folder"),
-        )
-        .child(update_settings(studio, accent, cx))
+        .child(settings_section().child(update_settings(studio, accent, cx)))
+}
+
+fn settings_section() -> gpui::Div {
+    div()
+        .w_full()
+        .max_w(px(560.0))
+        .p_3()
+        .rounded_lg()
+        .bg(rgb(theme::PANEL_HI))
+        .border_1()
+        .border_color(rgb(theme::STROKE))
+}
+
+fn section_title(title: &'static str) -> gpui::Div {
+    div().font_weight(FontWeight::BOLD).child(title)
 }
 
 fn update_settings(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl IntoElement {
@@ -651,8 +719,7 @@ fn update_settings(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> im
     );
     let available = matches!(studio.app.update, crate::app::UpdateStatus::Available { .. });
     div()
-        .mt_4()
-        .child("Updates")
+        .child(section_title("Updates"))
         .child(
             div()
                 .mt_1()
@@ -817,7 +884,7 @@ fn slider_row(
                 .flex()
                 .justify_between()
                 .gap_3()
-                .child(title)
+                .child(div().font_weight(FontWeight::BOLD).child(title))
                 .child(
                     div()
                         .flex_shrink_0()

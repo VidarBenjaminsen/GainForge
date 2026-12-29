@@ -514,8 +514,65 @@ impl GainApp {
     }
 
     pub fn reveal(&self, path: &std::path::Path) {
-        let target = path.parent().unwrap_or(path);
+        let target = if path.is_dir() {
+            path
+        } else {
+            path.parent().unwrap_or(path)
+        };
         let _ = std::process::Command::new("explorer").arg(target).spawn();
+    }
+
+    pub fn change_data_dir(&mut self, next: PathBuf) {
+        if matches!(self.rec_state, RecState::Recording | RecState::Paused | RecState::Saving) {
+            self.toast("Stop the recording before changing the data folder.");
+            return;
+        }
+        if self.adding_recording.is_some() {
+            self.toast("Wait for the recording being added to finish.");
+            return;
+        }
+        self.persist();
+        if self.dirty {
+            return;
+        }
+        self.stop_all();
+        let previous = self.data_dir.clone();
+        match persist::adopt_data_dir(&previous, &next) {
+            Ok(persist::DataDirChange::Unchanged) => {}
+            Ok(persist::DataDirChange::Moved) => {
+                let root = persist::resolved_data_dir(&next);
+                for project in &mut self.projects {
+                    persist::rewrite_project_paths(project, &previous, &root);
+                }
+                self.data_dir = root;
+                self.persist();
+                self.toast(format!("Saving data in {}", self.data_dir.display()));
+            }
+            Ok(persist::DataDirChange::Switched) => {
+                let (settings, projects, data_dir) = persist::load_from(&next);
+                self.settings = settings;
+                self.projects = projects;
+                self.data_dir = data_dir;
+                self.settings
+                    .open_tabs
+                    .retain(|id| self.projects.iter().any(|project| &project.id == id));
+                if self.settings.open_tabs.is_empty() {
+                    self.settings.open_tabs = self.projects.iter().map(|project| project.id.clone()).collect();
+                }
+                self.active = self
+                    .settings
+                    .open_tabs
+                    .first()
+                    .and_then(|id| self.projects.iter().position(|project| &project.id == id))
+                    .unwrap_or(0);
+                self.selected = self.projects.get(self.active).and_then(|project| project.tracks.first().map(|track| track.id));
+                self.center = self.selected.map(Center::Track).unwrap_or(Center::Session);
+                self.dirty = true;
+                self.persist();
+                self.toast(format!("Saving data in {}", self.data_dir.display()));
+            }
+            Err(err) => self.toast(err),
+        }
     }
 }
 

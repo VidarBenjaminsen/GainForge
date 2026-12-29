@@ -124,7 +124,8 @@ Change these on **Settings → Hotkeys**. Shortcuts are ignored while a text fie
 
 Projects, recordings, stems, and settings are stored in the GainForge data directory:
 
-- Windows: `%APPDATA%\GainForge\GainForge\data`
+- Default: the `data` folder next to `GainForge.exe`, for example `C:\Program Files\GainForge\data`
+- Change the folder in **Settings → General**
 - Override with the `GAINFORGE_DATA` environment variable
 
 Each session has a `project.json` plus `recordings` and `stems` folders. The export icon on Live Tracks or Sessions writes files in the chosen export format under `sessions/{session name}/` inside that data directory.
