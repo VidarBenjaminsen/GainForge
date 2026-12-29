@@ -5,6 +5,9 @@ on:
     branches: [master, main]
   pull_request:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
@@ -57,9 +60,146 @@ jobs:
         shell: pwsh
         run: .\installer\build.ps1
 
+      - name: Package Windows
+        if: runner.os == 'Windows' && github.event_name == 'push'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target\release\gainforge.exe dist\GainForge.exe
+          Copy-Item README.md dist\README.md
+          Copy-Item LICENSE dist\LICENSE
+          Compress-Archive -Path dist\* -DestinationPath GainForge-windows-x64.zip
+
+      - name: Package Linux
+        if: runner.os == 'Linux' && github.event_name == 'push'
+        run: |
+          mkdir -p dist/GainForge
+          cp target/release/gainforge dist/GainForge/gainforge
+          cp README.md dist/GainForge/README.md
+          cp LICENSE dist/GainForge/LICENSE
+          chmod +x dist/GainForge/gainforge
+          tar -C dist -czf GainForge-linux-x64.tar.gz GainForge
+
+      - name: Package macOS
+        if: runner.os == 'macOS' && github.event_name == 'push'
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          app="dist/GainForge.app"
+          mkdir -p "$app/Contents/MacOS"
+          cp target/release/gainforge "$app/Contents/MacOS/GainForge"
+          chmod +x "$app/Contents/MacOS/GainForge"
+          cat > "$app/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>GainForge</string>
+  <key>CFBundleDisplayName</key>
+  <string>GainForge</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.GainForge.GainForge</string>
+  <key>CFBundleVersion</key>
+  <string>${version}</string>
+  <key>CFBundleShortVersionString</key>
+  <string>${version}</string>
+  <key>CFBundleExecutable</key>
+  <string>GainForge</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>12.0</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>GainForge records band practice sessions from the selected input device.</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+</dict>
+</plist>
+EOF
+          cp README.md LICENSE dist/
+          ditto -c -k --keepParent "$app" GainForge-macos-arm64.zip
+          zip -g GainForge-macos-arm64.zip -j README.md LICENSE
+
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
           name: GainForge-Setup-x64
           path: GainForge-Setup-x64.exe
           if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows' && github.event_name == 'push'
+        with:
+          name: GainForge-windows-x64
+          path: GainForge-windows-x64.zip
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux' && github.event_name == 'push'
+        with:
+          name: GainForge-linux-x64
+          path: GainForge-linux-x64.tar.gz
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS' && github.event_name == 'push'
+        with:
+          name: GainForge-macos-arm64
+          path: GainForge-macos-arm64.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read crate version
+        id: meta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          tag="v$version"
+          publish=true
+          if [[ -z "$version" ]]; then
+            echo "Cargo.toml has no package version; skipping publish."
+            publish=false
+          elif gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists; skipping publish."
+            publish=false
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v4
+        if: steps.meta.outputs.publish == 'true'
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create release
+        if: steps.meta.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          ls -la artifacts
+          gh release create "$TAG" \
+            artifacts/GainForge-Setup-x64.exe \
+            artifacts/GainForge-windows-x64.zip \
+            artifacts/GainForge-linux-x64.tar.gz \
+            artifacts/GainForge-macos-arm64.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "GainForge $VERSION" \
+            --generate-notes

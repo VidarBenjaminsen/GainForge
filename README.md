@@ -104,7 +104,7 @@ On Windows the binary is `target\release\gainforge.exe`.
 1. Bump `version` in `Cargo.toml`.
 2. Commit and push that change to `master`.
 
-GitHub Actions publishes only when that version value changes. It then builds the Windows installer plus Windows, Linux, and macOS packages and attaches them to the matching GitHub Release. Other `Cargo.toml` edits do not publish. CI still builds and tests every push and pull request, and the Windows installer is built there too.
+CI builds and tests every push and pull request. On a push to `master`, if `v` plus the `Cargo.toml` version is not already a GitHub Release, CI packages the Windows installer, Windows zip, Linux tarball, and macOS app and publishes that release.
 
 ## Default hotkeys
 
