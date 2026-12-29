@@ -5,7 +5,6 @@ on:
     branches: [master, main]
     paths:
       - Cargo.toml
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -25,28 +24,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Read crate version
         id: meta
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
           tag="v$version"
           publish=true
+          previous=""
 
-          if [[ "${{ github.event_name }}" == "push" ]]; then
-            previous=""
-            if git rev-parse --verify HEAD^ >/dev/null 2>&1; then
-              previous="$(git show HEAD^:Cargo.toml | sed -n 's/^version = "\(.*\)"/\1/p' | head -n 1)"
-            fi
-            if [[ "$version" == "$previous" ]]; then
-              echo "Cargo.toml version is still $version; skipping publish."
-              publish=false
-            fi
+          if [[ -n "${BEFORE}" && ! "${BEFORE}" =~ ^0+$ ]] && git cat-file -e "${BEFORE}:Cargo.toml" 2>/dev/null; then
+            previous="$(git show "${BEFORE}:Cargo.toml" | sed -n 's/^version = "\(.*\)"/\1/p' | head -n 1)"
+          elif git rev-parse --verify HEAD^ >/dev/null 2>&1; then
+            previous="$(git show HEAD^:Cargo.toml | sed -n 's/^version = "\(.*\)"/\1/p' | head -n 1)"
+          fi
+
+          if [[ -z "$version" ]]; then
+            echo "Cargo.toml has no package version; skipping publish."
+            publish=false
+          elif [[ -n "$previous" && "$version" == "$previous" ]]; then
+            echo "Cargo.toml version is still $version; skipping publish."
+            publish=false
           fi
 
           if [[ "$publish" == "true" ]] && gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
