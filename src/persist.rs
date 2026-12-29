@@ -290,11 +290,11 @@ fn rebase_path(path: &mut PathBuf, from: &Path, to: &Path) -> bool {
         return false;
     }
     let rest = rest.trim_start_matches(['\\', '/']);
-    *path = if rest.is_empty() {
-        to.to_path_buf()
-    } else {
-        to.join(rest)
-    };
+    let mut rewritten = to.to_path_buf();
+    for part in rest.split(['\\', '/']).filter(|part| !part.is_empty()) {
+        rewritten.push(part);
+    }
+    *path = rewritten;
     true
 }
 
@@ -426,7 +426,7 @@ mod tests {
         assert!(rebase_path(&mut path, &from, &to));
         assert_eq!(
             path,
-            PathBuf::from(r"C:\Program Files\GainForge\data\projects\ab\take.wav")
+            to.join("projects").join("ab").join("take.wav")
         );
     }
 
