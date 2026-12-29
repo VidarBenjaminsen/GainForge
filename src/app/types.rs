@@ -39,6 +39,18 @@ pub enum Confirm {
     DeleteProject(usize),
     DeleteTrack(u64),
     DeleteRecording(u64),
+    InstallUpdate,
+}
+
+/// Result of checking GitHub for a newer GainForge release.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpdateStatus {
+    Idle,
+    Checking,
+    Current,
+    Available { version: String, installer_url: String },
+    Downloading { version: String },
+    Failed(String),
 }
 
 pub struct Rename {

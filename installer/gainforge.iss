@@ -22,6 +22,8 @@ SetupIconFile=..\assets\gainforge.ico
 UninstallDisplayIcon={app}\GainForge.exe
 PrivilegesRequired=admin
 LicenseFile=..\LICENSE
+CloseApplications=yes
+RestartApplications=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

@@ -458,6 +458,9 @@ impl GainApp {
                 }
                 self.dirty = true;
             }
+            Confirm::InstallUpdate => {
+                self.start_update_install();
+            }
             Confirm::DeleteRecording(id) => {
                 let path = self
                     .project()
