@@ -937,26 +937,6 @@ pub fn overlays(
     if studio.app.rename.is_some() || studio.app.confirm.is_some() {
         layers.push(modal(studio, accent, cx).into_any_element());
     }
-    if let Some((message, _)) = &studio.app.toast {
-        layers.push(
-            div()
-                .absolute()
-                .bottom(px(150.0))
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .px_4()
-                        .py_2()
-                        .rounded_lg()
-                        .bg(rgb(0x1c2432))
-                        .child(message.clone()),
-                )
-                .into_any_element(),
-        );
-    }
     layers
 }
 

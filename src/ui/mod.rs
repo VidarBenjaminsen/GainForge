@@ -133,6 +133,7 @@ impl Render for Studio {
             .text_color(rgb(theme::TEXT))
             .font_family("Segoe UI")
             .child(chrome::title(self, accent, cx))
+            .child(chrome::notice(self, accent, cx))
             .child(
                 div()
                     .flex()

@@ -135,6 +135,62 @@ pub fn title(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl Int
         }))
 }
 
+pub fn notice(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl IntoElement {
+    let toast = studio.app.toast.as_ref().map(|(text, _)| text.clone());
+    let update = match &studio.app.update {
+        crate::app::UpdateStatus::Available { version, .. } => {
+            Some(format!("GainForge {version} is available."))
+        }
+        crate::app::UpdateStatus::Downloading { version } => {
+            Some(format!("Downloading GainForge {version}…"))
+        }
+        _ => None,
+    };
+    let available = matches!(
+        studio.app.update,
+        crate::app::UpdateStatus::Available { .. }
+    );
+    let message = toast.clone().or(update);
+    div().when_some(message, |el, message| {
+        el.child(
+            div()
+                .id("notice-bar")
+                .h(px(34.0))
+                .px_3()
+                .flex()
+                .items_center()
+                .gap_3()
+                .border_b_1()
+                .border_color(rgb(theme::STROKE))
+                .bg(rgb(theme::PANEL_HI))
+                .when(available, |el| {
+                    el.cursor_pointer().on_click(cx.listener(|studio, _, _, cx| {
+                        studio.app.update_now();
+                        cx.notify();
+                    }))
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_sm()
+                        .text_color(rgb(if available { accent } else { theme::TEXT }))
+                        .child(message),
+                )
+                .when(available, |el| {
+                    el.child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(accent))
+                            .child("Update now"),
+                    )
+                }),
+        )
+    })
+}
+
 pub fn nav(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl IntoElement {
     div()
         .w(px(84.0))

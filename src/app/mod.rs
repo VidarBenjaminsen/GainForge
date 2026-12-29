@@ -907,6 +907,22 @@ impl GainApp {
         self.confirm = Some(Confirm::InstallUpdate);
     }
 
+    /// Start the available update from the notice bar.
+    pub fn update_now(&mut self) {
+        if matches!(
+            self.rec_state,
+            RecState::Recording | RecState::Paused | RecState::Saving
+        ) {
+            self.toast("Stop the recording before installing an update.");
+            return;
+        }
+        if !matches!(self.update, UpdateStatus::Available { .. }) {
+            return;
+        }
+        self.confirm = None;
+        self.start_update_install();
+    }
+
     fn start_update_install(&mut self) {
         let UpdateStatus::Available {
             version,

@@ -1,6 +1,6 @@
 [package]
 name = "gainforge"
-version = "1.7.9"
+version = "1.8.0"
 edition = "2021"
 description = "GainForge — band practice recorder"
 license = "MIT"
