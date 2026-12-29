@@ -38,6 +38,17 @@ struct StemMsg {
     result: Result<analyze::Stems, String>,
 }
 
+enum UpdateMsg {
+    Checked {
+        manual: bool,
+        result: Result<crate::update::Release, String>,
+    },
+    Downloaded {
+        version: String,
+        result: Result<PathBuf, String>,
+    },
+}
+
 enum AddMsg {
     Ready {
         project_id: String,
@@ -85,6 +96,7 @@ pub struct GainApp {
     pub rec_state: RecState,
     pub separating: Option<u64>,
     pub adding_recording: Option<AddingRecording>,
+    pub update: UpdateStatus,
     pub visuals_accent: [u8; 3],
     icon_accent: Option<[u8; 3]>,
     #[cfg(windows)]
@@ -103,6 +115,8 @@ pub struct GainApp {
     stem_rx: Receiver<StemMsg>,
     add_tx: Sender<AddMsg>,
     add_rx: Receiver<AddMsg>,
+    update_tx: Sender<UpdateMsg>,
+    update_rx: Receiver<UpdateMsg>,
     clip_scan: Option<ClipScan>,
     pub trim: Option<(u64, TrimEdge)>,
     pub edit_press: Option<f32>,
@@ -146,8 +160,9 @@ impl GainApp {
         let (analysis_tx, analysis_rx) = mpsc::channel();
         let (stem_tx, stem_rx) = mpsc::channel();
         let (add_tx, add_rx) = mpsc::channel();
+        let (update_tx, update_rx) = mpsc::channel();
         let selected = projects.get(active).and_then(|p| p.tracks.first().map(|t| t.id));
-        Self {
+        let mut app = Self {
             engine,
             visuals_accent: settings.accent,
             icon_accent: None,
@@ -182,6 +197,7 @@ impl GainApp {
             rec_state: RecState::Idle,
             separating: None,
             adding_recording: None,
+            update: UpdateStatus::Idle,
             live_token: 0,
             live_path: PathBuf::new(),
             segment_timer: 0.0,
@@ -194,6 +210,8 @@ impl GainApp {
             stem_rx,
             add_tx,
             add_rx,
+            update_tx,
+            update_rx,
             clip_scan: None,
             trim: None,
             edit_press: None,
@@ -203,7 +221,9 @@ impl GainApp {
             edit_view: (0.0, 0.0),
             wave_view: (0.0, 0.0),
             capturing_hotkey: None,
-        }
+        };
+        app.check_for_updates(false);
+        app
     }
 
     pub fn tab_open(&self) -> bool {
@@ -293,6 +313,9 @@ impl GainApp {
         }
         while let Ok(msg) = self.add_rx.try_recv() {
             self.apply_added_recording(msg);
+        }
+        while let Ok(msg) = self.update_rx.try_recv() {
+            self.apply_update(msg);
         }
         self.sync_fx();
         if let Some((_, until)) = self.toast {
@@ -713,6 +736,110 @@ impl GainApp {
                     index, rec_id, path, peaks, rate, frames, name, false, split, true,
                 );
             }
+        }
+    }
+
+    pub fn check_for_updates(&mut self, manual: bool) {
+        if matches!(
+            self.update,
+            UpdateStatus::Checking | UpdateStatus::Downloading { .. }
+        ) {
+            if manual {
+                self.toast("An update check is already running.");
+            }
+            return;
+        }
+        self.update = UpdateStatus::Checking;
+        let tx = self.update_tx.clone();
+        std::thread::spawn(move || {
+            let result = crate::update::check_latest();
+            let _ = tx.send(UpdateMsg::Checked { manual, result });
+        });
+    }
+
+    pub fn request_update_install(&mut self) {
+        if matches!(
+            self.rec_state,
+            RecState::Recording | RecState::Paused | RecState::Saving
+        ) {
+            self.toast("Stop the recording before installing an update.");
+            return;
+        }
+        if !matches!(self.update, UpdateStatus::Available { .. }) {
+            self.toast("Check for updates first.");
+            return;
+        }
+        self.confirm = Some(Confirm::InstallUpdate);
+    }
+
+    fn start_update_install(&mut self) {
+        let UpdateStatus::Available {
+            version,
+            installer_url,
+        } = self.update.clone()
+        else {
+            return;
+        };
+        if !cfg!(windows) {
+            self.toast("The update installer is available on Windows.");
+            return;
+        }
+        self.update = UpdateStatus::Downloading {
+            version: version.clone(),
+        };
+        let tx = self.update_tx.clone();
+        std::thread::spawn(move || {
+            let dest = crate::update::installer_path(&version);
+            let result = crate::update::download(&installer_url, &dest).map(|()| dest);
+            let _ = tx.send(UpdateMsg::Downloaded { version, result });
+        });
+    }
+
+    fn apply_update(&mut self, msg: UpdateMsg) {
+        match msg {
+            UpdateMsg::Checked { manual, result } => match result {
+                Ok(release) if crate::update::is_newer(&release.version, crate::update::current_version()) => {
+                    self.update = UpdateStatus::Available {
+                        version: release.version.clone(),
+                        installer_url: release.installer_url,
+                    };
+                    self.toast(format!("GainForge {} is available.", release.version));
+                }
+                Ok(_) => {
+                    self.update = UpdateStatus::Current;
+                    if manual {
+                        self.toast(format!(
+                            "GainForge {} is up to date.",
+                            crate::update::current_version()
+                        ));
+                    }
+                }
+                Err(err) => {
+                    self.update = UpdateStatus::Failed(err.clone());
+                    if manual {
+                        self.toast(err);
+                    }
+                }
+            },
+            UpdateMsg::Downloaded { version, result } => match result {
+                Ok(path) => {
+                    self.persist();
+                    match crate::update::launch_installer(&path) {
+                        Ok(()) => {
+                            self.toast(format!("Installing GainForge {version}…"));
+                            std::process::exit(0);
+                        }
+                        Err(err) => {
+                            self.update = UpdateStatus::Failed(err.clone());
+                            self.toast(err);
+                        }
+                    }
+                }
+                Err(err) => {
+                    self.update = UpdateStatus::Failed(err.clone());
+                    self.toast(err);
+                }
+            },
         }
     }
 

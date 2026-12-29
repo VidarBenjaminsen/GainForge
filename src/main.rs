@@ -11,6 +11,7 @@ mod mp3;
 mod persist;
 mod theme;
 mod ui;
+mod update;
 mod wavio;
 
 #[cfg(windows)]

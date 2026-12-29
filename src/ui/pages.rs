@@ -627,6 +627,85 @@ fn general_settings(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> i
                 .child(icon(icons::FOLDER_OPEN, 16.0, theme::TEXT))
                 .child("Open folder"),
         )
+        .child(update_settings(studio, accent, cx))
+}
+
+fn update_settings(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl IntoElement {
+    let status = match &studio.app.update {
+        crate::app::UpdateStatus::Idle => "GainForge checks GitHub for a newer release.".to_string(),
+        crate::app::UpdateStatus::Checking => "Checking GitHub for updates…".to_string(),
+        crate::app::UpdateStatus::Current => {
+            format!("GainForge {} is up to date.", crate::update::current_version())
+        }
+        crate::app::UpdateStatus::Available { version, .. } => {
+            format!("GainForge {version} is available.")
+        }
+        crate::app::UpdateStatus::Downloading { version } => {
+            format!("Downloading GainForge {version}…")
+        }
+        crate::app::UpdateStatus::Failed(err) => err.clone(),
+    };
+    let busy = matches!(
+        studio.app.update,
+        crate::app::UpdateStatus::Checking | crate::app::UpdateStatus::Downloading { .. }
+    );
+    let available = matches!(studio.app.update, crate::app::UpdateStatus::Available { .. });
+    div()
+        .mt_4()
+        .child("Updates")
+        .child(
+            div()
+                .mt_1()
+                .text_sm()
+                .text_color(rgb(theme::MUTED))
+                .child(format!(
+                    "Current version {}",
+                    crate::update::current_version()
+                )),
+        )
+        .child(
+            div()
+                .mt_1()
+                .text_sm()
+                .text_color(rgb(theme::MUTED))
+                .child(status),
+        )
+        .child(
+            div()
+                .mt_2()
+                .flex()
+                .gap_2()
+                .child(
+                    div()
+                        .id("check-updates")
+                        .px_3()
+                        .py_1()
+                        .rounded_md()
+                        .bg(rgb(if busy { theme::ROW } else { accent }))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|studio, _, _, cx| {
+                            studio.app.check_for_updates(true);
+                            cx.notify();
+                        }))
+                        .child(if busy { "Working…" } else { "Check for updates" }),
+                )
+                .when(available, |el| {
+                    el.child(
+                        div()
+                            .id("install-update")
+                            .px_3()
+                            .py_1()
+                            .rounded_md()
+                            .bg(rgb(accent))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|studio, _, _, cx| {
+                                studio.app.request_update_install();
+                                cx.notify();
+                            }))
+                            .child("Install update"),
+                    )
+                }),
+        )
 }
 
 fn hotkeys(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl IntoElement {
@@ -1046,15 +1125,24 @@ fn modal(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl IntoEle
                             true,
                         ))
                     })
-                    .child(modal_actions(true, accent, cx)),
+                    .child(modal_actions(true, false, accent, cx)),
             )
             .into_any_element();
     }
-    let message = match studio.app.confirm {
-        Some(Confirm::DeleteProject(_)) => "Delete this project and its files?",
-        Some(Confirm::DeleteTrack(_)) => "Remove this track from the project?",
-        Some(Confirm::DeleteRecording(_)) => "Delete this recording and the tracks cut from it?",
-        None => "",
+    let installing = matches!(studio.app.confirm, Some(Confirm::InstallUpdate));
+    let message = match &studio.app.confirm {
+        Some(Confirm::DeleteProject(_)) => "Delete this project and its files?".to_string(),
+        Some(Confirm::DeleteTrack(_)) => "Remove this track from the project?".to_string(),
+        Some(Confirm::DeleteRecording(_)) => {
+            "Delete this recording and the tracks cut from it?".to_string()
+        }
+        Some(Confirm::InstallUpdate) => match &studio.app.update {
+            crate::app::UpdateStatus::Available { version, .. } => {
+                format!("Install GainForge {version}? The app will close and the installer will start.")
+            }
+            _ => "Install the available update?".to_string(),
+        },
+        None => String::new(),
     };
     div()
         .id("confirm-modal")
@@ -1076,7 +1164,7 @@ fn modal(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> impl IntoEle
                 .border_1()
                 .border_color(rgb(theme::STROKE))
                 .child(div().w_full().text_center().child(message))
-                .child(modal_actions(false, accent, cx)),
+                .child(modal_actions(false, installing, accent, cx)),
         )
         .into_any_element()
 }
@@ -1123,7 +1211,7 @@ fn rename_field(
         .child(shown)
 }
 
-fn modal_actions(renaming: bool, accent: u32, cx: &mut Context<Studio>) -> impl IntoElement {
+fn modal_actions(renaming: bool, installing: bool, accent: u32, cx: &mut Context<Studio>) -> impl IntoElement {
     div()
         .mt_4()
         .flex()
@@ -1150,7 +1238,7 @@ fn modal_actions(renaming: bool, accent: u32, cx: &mut Context<Studio>) -> impl 
                 .px_3()
                 .py_1()
                 .rounded_md()
-                .bg(rgb(if renaming { accent } else { theme::RED }))
+                .bg(rgb(if renaming || installing { accent } else { theme::RED }))
                 .cursor_pointer()
                 .on_click(cx.listener(move |studio, _, _, cx| {
                     if studio.app.rename.is_some() {
@@ -1160,6 +1248,12 @@ fn modal_actions(renaming: bool, accent: u32, cx: &mut Context<Studio>) -> impl 
                     }
                     cx.notify();
                 }))
-                .child(if renaming { "Save" } else { "Delete" }),
+                .child(if renaming {
+                    "Save"
+                } else if installing {
+                    "Install"
+                } else {
+                    "Delete"
+                }),
         )
 }
