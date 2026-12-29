@@ -1469,4 +1469,16 @@ mod tests {
             rms(&stems[3])
         );
     }
+
+    #[test]
+    fn soft_gaps_split_a_hand_edited_track() {
+        let mut peaks = vec![0.8f32; 200];
+        for peak in peaks.iter_mut().take(100).skip(80) {
+            *peak = 0.0;
+        }
+        let pieces = split_on_soft_gaps(&peaks, 100, 1000, 0.0, 20.0, 0.65);
+        assert!(pieces.len() >= 2, "{pieces:?}");
+        assert!(pieces[0].1 <= 8.2, "first piece ends at {}", pieces[0].1);
+        assert!(pieces[1].0 >= 9.8, "second piece starts at {}", pieces[1].0);
+    }
 }

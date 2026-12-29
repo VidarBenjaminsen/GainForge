@@ -473,8 +473,10 @@ fn audio_thread(rx: Receiver<Cmd>, shared: Arc<Shared>, events: Sender<FinishedT
                 if shared.recording.load(Ordering::Relaxed) {
                     shared.fail("Stop the recording before changing devices.");
                 } else {
+                    eprintln!("reopen want_out={:?}", lock(&shared.want_output));
                     refresh_device_lists(&host, &shared);
                     reopen(&host, &shared, &mut io);
+                    eprintln!("reopen opened out={:?}", lock(&shared.output_name));
                 }
             }
             Ok(Cmd::StartRec(path)) => {
@@ -548,10 +550,19 @@ fn reopen(host: &cpal::Host, shared: &Arc<Shared>, io: &mut Io) {
     if hear && input.is_none() {
         shared.fail("That output is not available to record.");
     }
+    let listed: Vec<String> = host
+        .output_devices()
+        .map(|devices| devices.map(|device| device_name(&device)).collect())
+        .unwrap_or_default();
+    eprintln!("reopen listed outputs {listed:?} want {want_out:?}");
     let output = pick_device(
         host.output_devices().ok(),
         host.default_output_device(),
         &want_out,
+    );
+    eprintln!(
+        "reopen picked {:?}",
+        output.as_ref().map(device_name)
     );
 
     if let Some(device) = input.as_ref() {
@@ -1450,6 +1461,50 @@ unsafe fn lpwstr(value: &windows::Win32::System::Com::StructuredStorage::PROPVAR
 #[cfg(all(test, windows))]
 mod volume_tests {
     use super::*;
+    use std::thread;
+    use std::time::Duration;
+
+    #[test]
+    fn probe_running_gainforge_sessions() {
+        let mut pids = Vec::new();
+        if let Ok(output) = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", "Get-Process gainforge | Select-Object -ExpandProperty Id"])
+            .output()
+        {
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                if let Ok(pid) = line.trim().parse::<u32>() {
+                    pids.push(pid);
+                }
+            }
+        }
+        println!("gainforge pids {pids:?}");
+        for pid in pids {
+            println!("pid {pid} sessions {:?}", sessions_for_pid(pid));
+        }
+    }
+
+    #[test]
+    fn probe_volume_on_each_output() {
+        let host = cpal::default_host();
+        if let Ok(devices) = host.output_devices() {
+            for device in devices {
+                let name = device_name(&device);
+                let level = system_volume(&name);
+                println!("volume {name:?} -> {level:?}");
+                if let Some(level) = level {
+                    let nudged = if level > 0.08 { level - 0.03 } else { (level + 0.03).min(1.0) };
+                    match set_system_volume(&name, nudged) {
+                        Ok(()) => {
+                            let read = system_volume(&name);
+                            println!("  set {nudged:.3} read {read:?}");
+                            let _ = set_system_volume(&name, level);
+                        }
+                        Err(err) => println!("  set failed {err}"),
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn output_slider_writes_the_windows_device_volume() {
@@ -1473,6 +1528,160 @@ mod volume_tests {
             (restored - level).abs() < 0.025,
             "left volume at {restored:.3}, wanted {level:.3}"
         );
+    }
+
+    fn sessions_for_pid(pid: u32) -> Vec<String> {
+        use windows::Win32::Media::Audio::{
+            eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
+            MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+        };
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
+        };
+        use windows::core::Interface;
+
+        let mut found = Vec::new();
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let Ok(enumerator): Result<IMMDeviceEnumerator, _> =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+            else {
+                return found;
+            };
+            let Ok(list) = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else {
+                return found;
+            };
+            let Ok(count) = list.GetCount() else {
+                return found;
+            };
+            for index in 0..count {
+                let Ok(device) = list.Item(index) else {
+                    continue;
+                };
+                let Some(friendly) = device_label(&device, true) else {
+                    continue;
+                };
+                let Ok(manager): Result<IAudioSessionManager2, _> = device.Activate(CLSCTX_ALL, None)
+                else {
+                    continue;
+                };
+                let Ok(sessions) = manager.GetSessionEnumerator() else {
+                    continue;
+                };
+                let Ok(session_count) = sessions.GetCount() else {
+                    continue;
+                };
+                for session_index in 0..session_count {
+                    let Ok(control) = sessions.GetSession(session_index) else {
+                        continue;
+                    };
+                    let Ok(control2): Result<IAudioSessionControl2, _> = control.cast() else {
+                        continue;
+                    };
+                    if control2.GetProcessId().ok() == Some(pid) {
+                        let state = control.GetState().ok();
+                        found.push(format!("{friendly} state={state:?}"));
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn probe_output_devices_and_gainforge_sessions() {
+        use windows::Win32::Media::Audio::{
+            eConsole, eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
+            MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+        };
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
+        };
+        use windows::core::Interface;
+
+        let host = cpal::default_host();
+        println!(
+            "cpal default {:?}",
+            host.default_output_device().map(|device| device_name(&device))
+        );
+        if let Ok(devices) = host.output_devices() {
+            for device in devices {
+                println!("cpal output {}", device_name(&device));
+            }
+        }
+
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).expect("enumerator");
+            let default = enumerator
+                .GetDefaultAudioEndpoint(eRender, eConsole)
+                .expect("default");
+            println!(
+                "wasapi default friendly={:?} desc={:?}",
+                device_label(&default, true),
+                device_label(&default, false)
+            );
+            let list = enumerator
+                .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
+                .expect("list");
+            let count = list.GetCount().expect("count");
+            for index in 0..count {
+                let device = list.Item(index).expect("item");
+                let friendly = device_label(&device, true);
+                let manager: IAudioSessionManager2 =
+                    device.Activate(CLSCTX_ALL, None).expect("session manager");
+                let sessions = manager.GetSessionEnumerator().expect("sessions");
+                let session_count = sessions.GetCount().expect("session count");
+                let mut pids = Vec::new();
+                for session_index in 0..session_count {
+                    let control = sessions.GetSession(session_index).expect("session");
+                    let control2: IAudioSessionControl2 = control.cast().expect("session2");
+                    if let Ok(pid) = control2.GetProcessId() {
+                        pids.push(pid);
+                        let ident = control2
+                            .GetSessionIdentifier()
+                            .ok()
+                            .and_then(|ptr| ptr.to_string().ok());
+                        if ident
+                            .as_deref()
+                            .is_some_and(|text| text.to_ascii_lowercase().contains("gainforge"))
+                        {
+                            println!("  gainforge session on {friendly:?}: pid {pid} {ident:?}");
+                        }
+                    }
+                }
+                println!("wasapi {friendly:?} session pids {pids:?}");
+            }
+        }
+
+        let engine = Engine::start();
+        thread::sleep(Duration::from_millis(400));
+        let pid = std::process::id();
+        println!(
+            "engine start input={} output={} sessions={:?}",
+            engine.input_name(),
+            engine.output_name(),
+            sessions_for_pid(pid)
+        );
+        engine.set_buffer(512);
+        engine.set_input("Output: Høyttalere (Realtek(R) Audio)".into());
+        thread::sleep(Duration::from_millis(1500));
+        println!(
+            "after loopback input={} output={} sessions={:?}",
+            engine.input_name(),
+            engine.output_name(),
+            sessions_for_pid(pid)
+        );
+        engine.set_output("PHL 346E2C (HD Audio Driver for Display Audio)".into());
+        thread::sleep(Duration::from_millis(1500));
+        println!("after PHL output={} sessions={:?}", engine.output_name(), sessions_for_pid(pid));
+        engine.set_output("Høyttalere (Realtek(R) Audio)".into());
+        thread::sleep(Duration::from_millis(1500));
+        println!("after Realtek output={} sessions={:?}", engine.output_name(), sessions_for_pid(pid));
+        engine.set_output(String::new());
+        thread::sleep(Duration::from_millis(1500));
+        println!("after default output={} sessions={:?}", engine.output_name(), sessions_for_pid(pid));
     }
 }
 

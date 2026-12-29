@@ -84,12 +84,12 @@ impl Reader {
     }
 
     pub fn seek_frame(&mut self, frame: u64) -> Result<(), String> {
-        let sample = frame.saturating_mul(self.channels as u64);
-        if sample > u32::MAX as u64 {
+        // Hound counts frames and applies the channel count itself.
+        if frame > u32::MAX as u64 {
             return Err("that position is past what the WAV reader can seek".into());
         }
         self.inner
-            .seek(sample as u32)
+            .seek(frame as u32)
             .map_err(|e| e.to_string())
     }
 
@@ -217,4 +217,52 @@ fn int_scale(bits: u16) -> f32 {
 
 pub fn to_i16(sample: f32) -> i16 {
     (sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hound::{SampleFormat, WavSpec, WavWriter};
+    use std::path::Path;
+
+    fn write_frames(path: &Path, channels: u16, frames: i16) {
+        let spec = WavSpec {
+            channels,
+            sample_rate: 8_000,
+            bits_per_sample: 16,
+            sample_format: SampleFormat::Int,
+        };
+        let mut writer = WavWriter::create(path, spec).expect("wav");
+        for frame in 0..frames {
+            writer.write_sample(frame).expect("left");
+            if channels > 1 {
+                writer.write_sample(-frame).expect("right");
+            }
+        }
+        writer.finalize().expect("finish");
+    }
+
+    fn sample(value: i16) -> f32 {
+        value as f32 / 32_768.0
+    }
+
+    #[test]
+    fn stereo_seek_reads_the_requested_frame() {
+        let path = std::env::temp_dir().join("gainforge-seek-stereo.wav");
+        write_frames(&path, 2, 40);
+        let (got, rate) = read_stereo(&path, 10, 2).expect("read");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(rate, 8_000);
+        assert_eq!(got, vec![sample(10), sample(-10), sample(11), sample(-11)]);
+    }
+
+    #[test]
+    fn mono_seek_reads_the_requested_frame() {
+        let path = std::env::temp_dir().join("gainforge-seek-mono.wav");
+        write_frames(&path, 1, 40);
+        let (got, rate) = read_stereo(&path, 10, 2).expect("read");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(rate, 8_000);
+        assert_eq!(got, vec![sample(10), sample(10), sample(11), sample(11)]);
+    }
 }

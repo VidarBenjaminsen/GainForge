@@ -214,6 +214,7 @@ impl GainApp {
             self.toast("Park the playhead on the gap, inside the track.");
             return;
         }
+        self.stop_edit_playback();
         self.set_track_edge(id, TrimEdge::End, at);
         let new_id = self.insert_clip_after(
             id,
@@ -262,6 +263,7 @@ impl GainApp {
             self.toast("No gap in this track yet. Park the playhead on the break and use Split here.");
             return;
         }
+        self.stop_edit_playback();
         let first_end = pieces[0].1 as f32;
         self.set_track_edge(id, TrimEdge::End, first_end);
         let mut after = id;
@@ -282,6 +284,13 @@ impl GainApp {
         self.edit_playhead = start;
         self.dirty = true;
         self.toast(format!("Split into {} songs where the level drops.", pieces.len()));
+    }
+
+    fn stop_edit_playback(&mut self) {
+        if matches!(self.audition, Audition::Edit(_)) {
+            self.engine.stop_play();
+            self.audition = Audition::None;
+        }
     }
 
     fn insert_clip_after(

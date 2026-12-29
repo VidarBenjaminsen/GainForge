@@ -643,7 +643,36 @@ fn edit(studio: &mut Studio, id: u64, accent: u32, cx: &mut Context<Studio>) -> 
                 .child(time_chip("Playhead", playhead, accent))
                 .child(time_chip("Start", start, accent))
                 .child(time_chip("End", end, accent))
-                .child(time_chip("Kept", (end - start).max(0.0), theme::MUTED)),
+                .child(time_chip("Kept", (end - start).max(0.0), theme::MUTED))
+                .child(div().flex_1())
+                .child(edit_action(
+                    "edit-split",
+                    "Split",
+                    accent,
+                    true,
+                    cx,
+                    move |studio, cx| {
+                        studio.app.split_track_at(id, studio.app.edit_playhead);
+                        cx.notify();
+                    },
+                ))
+                .child(edit_action(
+                    "edit-split-gaps",
+                    "Split gaps",
+                    accent,
+                    false,
+                    cx,
+                    move |studio, cx| {
+                        studio.app.split_track_on_gaps(id);
+                        cx.notify();
+                    },
+                )),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(theme::MUTED))
+                .child("Park the playhead on the break, then Split. Split gaps cuts every quiet break in this track."),
         )
         .child(div().flex_1().min_h(px(0.0)).child(paint::edit_waveform(
             peaks,
@@ -690,6 +719,30 @@ fn edit(studio: &mut Studio, id: u64, accent: u32, cx: &mut Context<Studio>) -> 
             super::bind_unit(cx, |studio| studio.app.end_edit_pan()),
         )))
         .into_any_element()
+}
+
+fn edit_action(
+    id: &'static str,
+    label: &'static str,
+    accent: u32,
+    primary: bool,
+    cx: &mut Context<Studio>,
+    on_click: impl Fn(&mut Studio, &mut Context<Studio>) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .px_3()
+        .py_1()
+        .rounded_md()
+        .cursor_pointer()
+        .when(primary, |el| el.bg(rgb(accent)))
+        .when(!primary, |el| {
+            el.border_1().border_color(rgb(theme::STROKE))
+        })
+        .on_click(cx.listener(move |studio, _, _, cx| {
+            on_click(studio, cx);
+        }))
+        .child(label)
 }
 
 fn time_chip(label: &'static str, seconds: f32, color: u32) -> impl IntoElement {
