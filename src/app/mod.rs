@@ -19,6 +19,16 @@ use crate::model::{
 use crate::persist;
 use crate::wavio;
 
+const WAVE_COLUMNS: usize = 2400;
+
+struct WaveDetail {
+    path: PathBuf,
+    start_frame: u64,
+    frames: u64,
+    columns: usize,
+    peaks: Vec<f32>,
+}
+
 struct ClipScan {
     path: PathBuf,
     rate: u32,
@@ -118,6 +128,7 @@ pub struct GainApp {
     update_tx: Sender<UpdateMsg>,
     update_rx: Receiver<UpdateMsg>,
     clip_scan: Option<ClipScan>,
+    wave_detail: Option<WaveDetail>,
     pub trim: Option<(u64, TrimEdge)>,
     pub edit_press: Option<f32>,
     pub edit_dragged: bool,
@@ -213,6 +224,7 @@ impl GainApp {
             update_tx,
             update_rx,
             clip_scan: None,
+            wave_detail: None,
             trim: None,
             edit_press: None,
             edit_dragged: false,
@@ -464,6 +476,127 @@ impl GainApp {
         }
         let next = (start + delta).clamp(0.0, (duration - span).max(0.0));
         self.wave_view = (next, span);
+    }
+
+    /// When the zoomed view has fewer stored peaks than columns, read the
+    /// recording and build one peak per column so the wave stays sharp.
+    pub fn zoom_wave_peaks(
+        &mut self,
+        view_start: f32,
+        view_span: f32,
+        duration: f32,
+        stored_len: usize,
+    ) -> Option<Vec<f32>> {
+        let duration = duration.max(0.001);
+        if view_span >= duration - 0.02 || stored_len == 0 {
+            return None;
+        }
+        let visible = ((stored_len as f32) * view_span / duration).ceil() as usize;
+        if visible >= WAVE_COLUMNS {
+            return None;
+        }
+        let (path, rate, origin, available, _) = self.wave_audio()?;
+        let rate_f = rate.max(1) as f32;
+        let start_frame = origin.saturating_add((view_start.max(0.0) * rate_f) as u64);
+        let frames = ((view_span.max(0.001) * rate_f).ceil() as u64).max(1);
+        let frames = if available > 0 {
+            let end = origin.saturating_add(available);
+            frames.min(end.saturating_sub(start_frame)).max(1)
+        } else {
+            frames
+        };
+        if let Some(detail) = &self.wave_detail {
+            if detail.path == path
+                && detail.start_frame == start_frame
+                && detail.frames == frames
+                && detail.columns == WAVE_COLUMNS
+            {
+                return Some(detail.peaks.clone());
+            }
+        }
+        let peaks = wavio::column_peaks(&path, start_frame, frames, WAVE_COLUMNS).ok()?;
+        self.wave_detail = Some(WaveDetail {
+            path,
+            start_frame,
+            frames,
+            columns: WAVE_COLUMNS,
+            peaks: peaks.clone(),
+        });
+        Some(peaks)
+    }
+
+    fn wave_audio(&self) -> Option<(PathBuf, u32, u64, u64, bool)> {
+        if self.projects.is_empty() {
+            return None;
+        }
+        let project = self.project();
+        match self.center {
+            Center::Track(id) | Center::Stems(id) => {
+                let track = project.track(id)?;
+                match &track.source {
+                    TrackSource::Clip {
+                        path,
+                        start_frame,
+                        end_frame,
+                        sample_rate,
+                    } => Some((
+                        path.clone(),
+                        (*sample_rate).max(1),
+                        *start_frame,
+                        end_frame.saturating_sub(*start_frame),
+                        true,
+                    )),
+                    TrackSource::Live {
+                        start_frame,
+                        end_frame,
+                        sample_rate,
+                    } if !self.live_path.as_os_str().is_empty() => Some((
+                        self.live_path.clone(),
+                        (*sample_rate).max(1),
+                        *start_frame,
+                        end_frame.saturating_sub(*start_frame),
+                        true,
+                    )),
+                    _ => None,
+                }
+            }
+            Center::Edit(id) => {
+                let track = project.track(id)?;
+                match &track.source {
+                    TrackSource::Clip {
+                        path, sample_rate, ..
+                    } => Some((path.clone(), (*sample_rate).max(1), 0, 0, false)),
+                    TrackSource::Live { sample_rate, .. }
+                        if !self.live_path.as_os_str().is_empty() =>
+                    {
+                        Some((self.live_path.clone(), (*sample_rate).max(1), 0, 0, false))
+                    }
+                    _ => None,
+                }
+            }
+            Center::Session => {
+                if matches!(self.rec_state, RecState::Recording | RecState::Paused | RecState::Saving)
+                    && !self.live_path.as_os_str().is_empty()
+                {
+                    let rate = self.engine.input_rate().max(1);
+                    return Some((self.live_path.clone(), rate, 0, 0, false));
+                }
+                let SessionSource::Take { recording_id } = project.session else {
+                    return None;
+                };
+                let recording = project
+                    .recordings
+                    .iter()
+                    .find(|recording| recording.id == recording_id)?;
+                Some((
+                    recording.path.clone(),
+                    recording.sample_rate.max(1),
+                    0,
+                    recording.frames,
+                    false,
+                ))
+            }
+        }
     }
 
     fn follow_wave(&mut self) {

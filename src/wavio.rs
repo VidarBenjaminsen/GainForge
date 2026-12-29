@@ -50,6 +50,34 @@ pub fn scan(path: &Path, hop: usize) -> Result<Info, String> {
     })
 }
 
+/// Peak of each column across `frames`, starting at `start_frame`.
+pub fn column_peaks(
+    path: &Path,
+    start_frame: u64,
+    frames: u64,
+    columns: usize,
+) -> Result<Vec<f32>, String> {
+    let columns = columns.max(1);
+    let (samples, _) = read_stereo(path, start_frame, frames.max(1))?;
+    let got = samples.len() / 2;
+    let mut peaks = vec![0.0f32; columns];
+    if got == 0 {
+        return Ok(peaks);
+    }
+    for (col, peak) in peaks.iter_mut().enumerate() {
+        let a = col * got / columns;
+        let b = ((col + 1) * got / columns).max(a + 1).min(got);
+        let mut value = 0.0f32;
+        for frame in a..b {
+            value = value
+                .max(samples[frame * 2].abs())
+                .max(samples[frame * 2 + 1].abs());
+        }
+        *peak = value;
+    }
+    Ok(peaks)
+}
+
 pub fn read_stereo(path: &Path, start_frame: u64, frames: u64) -> Result<(Vec<f32>, u32), String> {
     let mut reader = open(path)?;
     reader.seek_frame(start_frame)?;
@@ -264,5 +292,34 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert_eq!(rate, 8_000);
         assert_eq!(got, vec![sample(10), sample(10), sample(11), sample(11)]);
+    }
+
+    #[test]
+    fn column_peaks_keep_a_spike_in_its_column() {
+        let path = std::env::temp_dir().join("gainforge-column-peaks.wav");
+        let spec = WavSpec {
+            channels: 2,
+            sample_rate: 8_000,
+            bits_per_sample: 16,
+            sample_format: SampleFormat::Int,
+        };
+        let mut writer = WavWriter::create(&path, spec).expect("wav");
+        for frame in 0..40i16 {
+            let sample = if frame == 30 { 20_000 } else { 100 };
+            writer.write_sample(sample).expect("left");
+            writer.write_sample(-sample).expect("right");
+        }
+        writer.finalize().expect("finish");
+        let peaks = column_peaks(&path, 20, 20, 4).expect("peaks");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(peaks.len(), 4);
+        let loud = peaks
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+            .map(|(index, _)| index);
+        assert_eq!(loud, Some(2), "{peaks:?}");
+        assert!(peaks[2] > 0.5, "{peaks:?}");
+        assert!(peaks[0] < 0.05, "{peaks:?}");
     }
 }

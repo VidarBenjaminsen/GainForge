@@ -23,7 +23,9 @@ pub fn waveform(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |bounds, hitbox, window, cx| {
             paint_grid(bounds, 0.0, duration, window);
-            paint_columns(bounds, &peaks, playhead, duration, 0.0, duration, accent, None, window);
+            paint_columns(
+                bounds, &peaks, playhead, duration, 0.0, duration, false, accent, None, window,
+            );
             paint_playhead(bounds, playhead, 0.0, duration, accent, window);
             bind_wave_mouse(
                 bounds,
@@ -47,6 +49,7 @@ pub fn session_wave(
     duration: f32,
     view_start: f32,
     view_span: f32,
+    view_peaks: bool,
     accent: u32,
     on_press: impl Fn(f32, &mut Window, &mut App) + 'static,
     on_drag: impl Fn(f32, &mut Window, &mut App) + Clone + 'static,
@@ -63,8 +66,8 @@ pub fn session_wave(
                 .flex_1()
                 .min_h(px(0.0))
                 .child(gpui::div().flex_1().min_w(px(0.0)).child(wave_canvas(
-                    peaks, playhead, duration, view_start, view_span, accent, on_press, on_drag,
-                    on_scroll,
+                    peaks, playhead, duration, view_start, view_span, view_peaks, accent, on_press,
+                    on_drag, on_scroll,
                 )))
                 .child(db_scale()),
         )
@@ -76,6 +79,7 @@ fn wave_canvas(
     duration: f32,
     view_start: f32,
     view_span: f32,
+    view_peaks: bool,
     accent: u32,
     on_press: impl Fn(f32, &mut Window, &mut App) + 'static,
     on_drag: impl Fn(f32, &mut Window, &mut App) + Clone + 'static,
@@ -86,7 +90,16 @@ fn wave_canvas(
         move |bounds, hitbox, window, cx| {
             paint_grid(bounds, view_start, view_span, window);
             paint_columns(
-                bounds, &peaks, playhead, duration, view_start, view_span, accent, None, window,
+                bounds,
+                &peaks,
+                playhead,
+                duration,
+                view_start,
+                view_span,
+                view_peaks,
+                accent,
+                None,
+                window,
             );
             paint_playhead(bounds, playhead, view_start, view_span, accent, window);
             bind_wave_mouse(
@@ -105,6 +118,7 @@ pub fn edit_waveform(
     end: f32,
     view_start: f32,
     view_span: f32,
+    view_peaks: bool,
     accent: u32,
     on_press: impl Fn(f32, Option<TrimEdge>, &mut Window, &mut App) + 'static,
     on_drag: impl Fn(f32, &mut Window, &mut App) + Clone + 'static,
@@ -131,6 +145,7 @@ pub fn edit_waveform(
                         duration,
                         view_start,
                         view_span,
+                        view_peaks,
                         accent,
                         Some((start, end)),
                         window,
@@ -660,6 +675,7 @@ fn paint_columns(
     duration: f32,
     view_start: f32,
     view_span: f32,
+    view_peaks: bool,
     accent: u32,
     trim: Option<(f32, f32)>,
     window: &mut Window,
@@ -683,8 +699,15 @@ fn paint_columns(
         let t1 = (col + 1) as f32 / columns as f32;
         let sec0 = view_start + t0 * view_span;
         let sec1 = view_start + t1 * view_span;
-        let i0 = ((sec0 / duration * peaks.len() as f32) as usize).min(peaks.len().saturating_sub(1));
-        let i1 = ((sec1 / duration * peaks.len() as f32) as usize).clamp(i0 + 1, peaks.len());
+        let (i0, i1) = if view_peaks {
+            let i0 = ((t0 * peaks.len() as f32) as usize).min(peaks.len().saturating_sub(1));
+            let i1 = ((t1 * peaks.len() as f32) as usize).clamp(i0 + 1, peaks.len());
+            (i0, i1)
+        } else {
+            let i0 = ((sec0 / duration * peaks.len() as f32) as usize).min(peaks.len().saturating_sub(1));
+            let i1 = ((sec1 / duration * peaks.len() as f32) as usize).clamp(i0 + 1, peaks.len());
+            (i0, i1)
+        };
         let peak = peaks[i0..i1].iter().copied().fold(0.0f32, f32::max);
         let x0 = bounds.origin.x + bounds.size.width * t0;
         let h = px((peak.clamp(0.0, 1.25) * amp.as_f32()).max(0.6));

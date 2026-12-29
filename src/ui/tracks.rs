@@ -420,7 +420,7 @@ fn empty_tracks(studio: &Studio) -> impl IntoElement {
         .child(div().text_color(rgb(theme::MUTED)).child(message))
 }
 
-fn wave(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> gpui::AnyElement {
+fn wave(studio: &mut Studio, accent: u32, cx: &mut Context<Studio>) -> gpui::AnyElement {
     let (peaks, duration, playhead) = match studio.app.center {
         Center::Track(id) | Center::Stems(id) => studio
             .app
@@ -436,6 +436,11 @@ fn wave(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> gpui::AnyElem
         _ => (Vec::new(), 1.0, 0.0),
     };
     let (view_start, view_span) = studio.app.wave_window(duration);
+    let detail = studio
+        .app
+        .zoom_wave_peaks(view_start, view_span, duration, peaks.len());
+    let view_peaks = detail.is_some();
+    let peaks = detail.unwrap_or(peaks);
     let entity = cx.entity();
     div()
         .size_full()
@@ -445,6 +450,7 @@ fn wave(studio: &Studio, accent: u32, cx: &mut Context<Studio>) -> gpui::AnyElem
             duration,
             view_start,
             view_span,
+            view_peaks,
             accent,
             super::bind(cx, |studio, seconds| studio.app.audition_view_at(seconds)),
             super::bind(cx, |studio, seconds| studio.app.seek_view(seconds)),
@@ -628,6 +634,11 @@ fn edit(studio: &mut Studio, id: u64, accent: u32, cx: &mut Context<Studio>) -> 
     };
     let (view_start, view_span) = edit_window(studio.app.edit_view, duration);
     let playhead = studio.app.edit_playhead;
+    let detail = studio
+        .app
+        .zoom_wave_peaks(view_start, view_span, duration, peaks.len());
+    let view_peaks = detail.is_some();
+    let peaks = detail.unwrap_or(peaks);
     let entity = cx.entity();
     div()
         .size_full()
@@ -682,6 +693,7 @@ fn edit(studio: &mut Studio, id: u64, accent: u32, cx: &mut Context<Studio>) -> 
             end,
             view_start,
             view_span,
+            view_peaks,
             accent,
             super::bind_edit_press(cx, id),
             super::bind(cx, move |studio, seconds| {
